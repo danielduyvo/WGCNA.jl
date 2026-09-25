@@ -1,0 +1,34 @@
+"""
+    WGCNA
+
+Weighted Gene Co-Expression Network Analysis for Julia — a port of the R package
+WGCNA (Langfelder & Horvath 2008; Langfelder et al. 2008), written against the
+version 1.74 sources vendored in this repository.
+
+Design contract:
+
+- **Equivalence.** Deterministic kernels reproduce R/WGCNA values to full Float64
+  precision where the C reference is exact, and to `1e-10` relative error where it
+  is not. RNG-consuming stages are deterministic given a seed.
+- **Complexity-aware.** Every high-level operation states its time/space
+  complexity, and napkin-math runtime estimates are compared against measurements
+  in both R and Julia.
+
+Source of truth for kernel semantics: `src/corFunctions-utils.c` (`prepareColCor`,
+`prepareColBicor`, `basic2variableCorrelation`) and `src/pivot.c`.
+"""
+module WGCNA
+
+export quantile_type7, quantile_type1, median_type7, colQuantileC_type7,
+       rowQuantileC_type7
+export cor, bicor
+
+import LinearAlgebra: mul!, BlasInt
+import Statistics: mean
+import Random: Xoshiro
+
+include("rng.jl")
+include("quantile.jl")
+include("correlation.jl")
+
+end # module WGCNA

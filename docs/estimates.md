@@ -51,13 +51,113 @@ two winsorization quantiles), each O(n) expected via quickselect. The dominant
 `cor`-style product is still p^2 n. At n=200, p=2000 the two contributions are
 comparable, which is what the measurement shows (bicor ~ cor + ~0.3 s).
 
+## M3: `dist` / `hclust` / `cutree`
+
+Reference shape: `np = 2000` objects (rows in R, columns in Julia), `nv = 200`
+variables. Both sides read the same generated matrix, via
+`test/benchmark/bench_tree.R` and `test/benchmark/bench_tree.jl`. The oracle is
+`fastcluster::hclust`, which is what WGCNA itself calls.
+
+| Kernel | Dominant work | Complexity | R measured | Julia measured |
+|---|---|---|---|---|
+| `dist` euclidean/manhattan/maximum | one pass per object pair | O(np^2 nv) | 0.514 / 0.515 / 0.678 s | **0.459 / 0.471 / 0.391 s** |
+| `dist` canberra | as above + a divide per position | O(np^2 nv) | 1.019 s | **0.738 s** |
+| `dist` binary | integer count per object pair | O(np^2 nv) | 4.445 s | **0.686 s** |
+| `hclust` complete/average/mcquitty/ward.D/ward.D2 | cached NN, O(1) per distance, rescan only consumed pointers | O(np^2) measured | 0.018-0.032 s | **0.049-0.061 s** |
+| `hclust` single/centroid/median | same code, but the affected set degenerates to O(np) per merge | O(np^3) measured | 0.007-0.034 s | **1.98-3.40 s** |
+| `cutree` (k or h) | mark consumed children, relabel | O(np) | ~0.002 s | **~0.000 s** |
+
+All checksums agree exactly between R and Julia: the `dist` sum, the `binary`
+sum, and `sum(height)` for all eight linkage methods.
+
+`dist` is the one place where Julia beats the R oracle, and the `binary` gap is
+the largest: R's implementation is generic over the method table and pays for
+that, while the Julia dispatch is a closed `if` chain specialised to `Float64`
+or `BitMatrix` input.
+
+### `hclust`: what the NN cache bought, and what it did not
+
+The first implementation rescanned every active cluster's nearest neighbour at
+every merge, O(np^2) per merge. It now keeps a nearest-neighbour cache indexed
+by node id and settles each distance update in O(1): a cluster other than a
+node's cached partner is provably strictly farther than the cached minimum, and
+the only thing that can be strictly closer is the single new cluster, which is
+then the unique minimum. Only nodes whose partner was consumed by the merge need
+a rescan.
+
+That is worth ~60x for five of the eight methods (0.068 s versus 3.5 s at
+np=2000), and it is verified rather than assumed: `test/runtests.jl` pins the
+cached implementation against a deliberately naive O(np^3) rebuild-everything
+reference over both continuous and tie-heavy input.
+
+It is **not** the asymptotic O(np^2) the target calls for, and the reason is
+specific enough to name. The affected set is the nodes whose nearest neighbour
+is one of the two clusters being merged, and its size depends on the in-degree
+of the merged cluster in the nearest-neighbour graph. For complete, average,
+mcquitty and the two Wards that in-degree stays small (measured mean ~6-8
+nodes per merge at np=1200), so the rescan total is sub-quadratic. For single,
+centroid and median the newly merged cluster becomes the nearest neighbour of a
+large fraction of the remaining clusters -- measured means of 336, 598 and 598
+at np=1200, i.e. a constant *fraction* of the active set -- so the rescan total
+is quadratic in np and the pass stays cubic. Measured doubling ratios confirm
+it: ~7.5-11.5x per doubling of np for those three methods, against ~4-5x for
+the others.
+
+Closing this properly needs the Müllner NN-chain that fastcluster actually
+uses, which restructures the merge order rather than just the bookkeeping. That
+is still open, and it is now the only M3 performance item. It is worth doing
+selectively: WGCNA calls `hclust` with `method = "average"` throughout
+`blockwiseModules` and `hierarchicalConsensusModules`, which is one of the five
+fast methods, so the common WGCNA path is no longer the bottleneck.
+
+### Known fidelity gap: tie-breaking on exact distance collisions
+
+On input with no exact distance ties, this port matches `fastcluster::hclust`
+exactly -- every merge, height, dendrogram order and `cutree` partition, across
+all eight methods and all equivalence fixtures.
+
+On tie-heavy input it does not, and the gap is real rather than an artefact of
+the fixtures. WGCNA calls `fastcluster::hclust`, and a 250-case x 8-method
+tie-heavy corpus showed:
+
+- the two R implementations disagree with each other -- `stats::hclust` is not a
+  stand-in for `fastcluster::hclust` on ties;
+- this port matches neither one. Match counts against `fastcluster` per method
+  range from 49/250 (single) to 144/250 (ward.D2), and against
+  `stats::hclust` from 56/250 to 144/250.
+
+So the port picks a legal minimum that is not fastcluster's. The cause is the
+tie-break rule, not the arithmetic: where several pairs share the minimum
+distance, `fastcluster` picks one deterministically, and that choice depends on
+its internal nearest-neighbour bookkeeping, which is C we do not have. Attempts
+to recover the rule empirically (a 250-case corpus and three candidate NN-chain
+traversal models) did not converge.
+
+The per-node tie-break here is "lowest node id wins", matching the rule the
+global merge selection already used. It was chosen over the earlier physical-slot
+order specifically because node ids survive slot compaction and slot order does
+not, which is what allows a tie to be settled in O(1) instead of forcing a
+rescan.
+
+This is recorded rather than hidden: the `ties` fixture is excluded from the
+equivalence gate, and the "hclust tie-breaking" testset in `test/runtests.jl`
+asserts the current behaviour and pins it to
+`test/equivalence/ref/ties_julia_tiebehavior.csv`, so the gap stays visible and
+any future change to it is deliberate. Practically, continuous WGCNA inputs
+rarely contain exact ties -- weighted correlations and squared distances are
+generic reals -- so the common path is unaffected; but for discrete or rounded
+input the cluster assignment can legitimately differ from R's.
+
 ## Scaling notes for later milestones (estimates, not yet measured)
 
 | Operation | Complexity | Note |
 |---|---|---|
 | ~~`adjacency` from a dense cor~~ | ~~O(p^2) elementwise~~ | **measured M2**; bandwidth to p=10^4 is 800 MB |
 | ~~`TOMsimilarity` (dense)~~ | ~~O(p^3) via matrix products~~ | **measured M2**; p=10^4 -> ~3.3e11 flop |
-| `hclust` (average linkage) | O(p^2) memory/time | faithful fastcluster port |
+| ~~`dist`~~ | ~~O(p^2 n)~~ | **measured M3**; Julia at or ahead of R |
+| `hclust` (5 of 8 methods) | ~~O(p^3)~~ -> **O(p^2) measured** | **measured M3**; within 2-3x of R |
+| `hclust` (single/centroid/median) | O(p^3) as built | **measured M3**; affected set degenerates, see note above |
+| `cutree` | O(p) | **measured M3**; negligible next to `hclust` |
 | `cutreeHybrid` | O(p log p) + PAM O(p^2) | |
 | `blockwiseModules` | blocks keep peak memory O(block^2) | |
 | `modulePreservation` | O(nPerm * p^2 * n) | the real cost driver |

@@ -25,14 +25,14 @@ function readmat(path::AbstractString)
     M
 end
 
-"Compare two matrices; NaN matches only NaN. Returns (maxabs, maxrel, nan_mismatch, ok)."
-function compare(A::AbstractMatrix, B::AbstractMatrix)
+"""Compare two arrays elementwise; NaN matches only NaN. Returns (maxabs, maxrel, nan_mismatch, ok)."""
+function compare(A::AbstractArray, B::AbstractArray)
     size(A) == size(B) || error("size mismatch $(size(A)) vs $(size(B))")
     maxabs = 0.0
     maxrel = 0.0
     nanmm = 0
-    for i in axes(A, 1), j in axes(A, 2)
-        a, b = A[i, j], B[i, j]
+    for i in eachindex(A, B)
+        a, b = A[i], B[i]
         if isnan(a) && isnan(b)
             continue
         elseif isnan(a) != isnan(b)

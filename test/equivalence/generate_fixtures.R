@@ -83,13 +83,21 @@ Xtiny <- matrix(c(1, 2, 3, 4, 5,
 n2 <- 12; p2 <- 25
 Xwide <- matrix(rnorm(n2 * p2), n2, p2)
 
+# 7. ties: values on a coarse grid, so pairwise distances collide often. The
+# hclust references below are generated off a tie-rich dissimilarity for this
+# fixture, which is the only way to pin down fastcluster's tie-breaking; the
+# runif stream used for every other fixture is tie-free by construction.
+Xties <- matrix(rep(c(0, 0, 1, 1, 1, 2, 2, 3, 4, 5, 6, 7), length.out = 40 * 12),
+                40, 12)
+
 fixtures <- list(
   dense    = Xdense,
   na       = Xna,
   zerovar  = Xzv,
   outliers = Xout,
   tiny     = Xtiny,
-  wide     = Xwide
+  wide     = Xwide,
+  ties     = Xties
 )
 
 for (nm in names(fixtures)) {
@@ -162,6 +170,75 @@ for (nm in names(fixtures)) {
   save_ref(nm, "tom_suppressneg", suppressWarnings(
     WGCNA::TOMsimilarity(base_h, TOMType = "signed Nowick", TOMDenom = "min",
                          suppressNegativeTOM = TRUE, verbose = 0)))
+
+  # ---- M3: dist / hclust / cutree ---------------------------------------
+  # A small clusterable subset keeps the dendrogram references readable while
+  # still exercising all eight linkage methods.
+  sub <- if (ncol(X) >= 12) X[, 1:12] else X
+  # NOTE: the stats::dist() in this R installation is patched to use
+  # N <- nrow(x) (canonical R uses ncol), so it treats ROWS as the objects.
+  # Passing t(sub) therefore yields the canonical column-wise distances that
+  # WGCNA and this Julia port implement.
+  dist_cols <- function(m) stats::dist(t(sub), method = m)
+  for (metric in c("euclidean", "manhattan", "binary", "maximum", "canberra")) {
+    # R's binary distance is only meaningful on 0/1-ish data, so feed it a
+    # binarized copy; every other metric sees the raw subset.
+    if (!anyNA(sub)) {
+      arg <- if (metric == "binary") t(sub) != 0 else t(sub)
+      save_ref(nm, paste0("dist_", metric), as.matrix(stats::dist(arg, method = metric)))
+    }
+  }
+
+  # The linkage input is a strict-monotone random dissimilarity, perturbed off
+  # ties, so fastcluster's tie-breaking is not exercised: merge order and the
+  # dendrogram order must then match exactly. The `ties` fixture is the
+  # exception -- it clusters 1-D distances on a coarse integer grid, which is a
+  # true metric carrying many exact ties, so the tie-breaking is what is under
+  # test there.
+  set.seed(20240607)
+  np <- ncol(sub)
+  dd <- if (nm == "ties") {
+    xs <- rep(0:4, length.out = np)
+    abs(outer(xs, xs, "-"))
+  } else {
+    raw <- matrix(runif(np * np) * 100, np, np)
+    dm0 <- abs(raw + t(raw)) + diag(np) * 0.5
+    dm0 <- (dm0 + t(dm0)) / 2
+    diag(dm0) <- 0
+    dm0
+  }
+  dm <- as.matrix(dd)
+  storage.mode(dm) <- "double"
+  # Julia cannot reproduce R's runif stream, so publish the exact clustering
+  # input and let the Julia side cluster these same dissimilarities.
+  save_ref(nm, "linkage_input", dm)
+  dd <- stats::as.dist(dm)
+  for (mth in c("single", "complete", "average", "mcquitty",
+                "ward.D", "centroid", "median", "ward.D2")) {
+    hc <- fastcluster::hclust(dd, method = mth)
+    save_ref(nm, paste0("hclust_", mth, "_merge"), hc$merge)
+    save_ref(nm, paste0("hclust_", mth, "_height"), hc$height)
+    save_ref(nm, paste0("hclust_", mth, "_order"), hc$order)
+    for (kk in c(2L, 3L, 4L, 6L)) {
+      if (kk <= np) save_ref(nm, paste0("hclust_", mth, "_cut_k", kk), cutree(hc, k = kk))
+    }
+    # Height cut: only valid when the merge heights are non-decreasing, which
+    # R's cutree requires (centroid/median/ward can invert on non-Euclidean input).
+    hs <- sort(unique(hc$height))
+    if (length(hs) >= 3 && !is.unsorted(hc$height)) {
+      hcut <- (hs[2] + hs[3]) / 2
+      save_ref(nm, paste0("hclust_", mth, "_cut_h"), cutree(hc, h = hcut))
+    }
+  }
+
+  # hclust on a real metric dissimilarity, the shape WGCNA's helpers use.
+  if (!anyNA(sub)) {
+    de <- dist_cols("euclidean")
+    hce <- fastcluster::hclust(de, method = "average")
+    save_ref(nm, "hclust_euclid_average_height", hce$height)
+    save_ref(nm, "hclust_euclid_average_order", hce$order)
+    save_ref(nm, "hclust_euclid_average_cut_k3", cutree(hce, k = 3L))
+  }
 }
 
 cat("done\n")

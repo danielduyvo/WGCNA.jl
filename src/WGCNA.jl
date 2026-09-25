@@ -23,6 +23,8 @@ export quantile_type7, quantile_type1, median_type7, colQuantileC_type7,
        rowQuantileC_type7
 export cor, bicor
 export adjacency, TOMsimilarity, TOMdist
+export dist
+export hclust, cutree, HclustResult
 
 import LinearAlgebra: mul!, BlasInt
 import Statistics: mean
@@ -32,5 +34,7 @@ include("rng.jl")
 include("quantile.jl")
 include("correlation.jl")
 include("network.jl")
+include("distances.jl")
+include("hclust.jl")
 
 end # module WGCNA

@@ -22,6 +22,7 @@ module WGCNA
 export quantile_type7, quantile_type1, median_type7, colQuantileC_type7,
        rowQuantileC_type7
 export cor, bicor
+export adjacency, TOMsimilarity, TOMdist
 
 import LinearAlgebra: mul!, BlasInt
 import Statistics: mean
@@ -30,5 +31,6 @@ import Random: Xoshiro
 include("rng.jl")
 include("quantile.jl")
 include("correlation.jl")
+include("network.jl")
 
 end # module WGCNA

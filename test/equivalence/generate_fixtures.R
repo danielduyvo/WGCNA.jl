@@ -102,4 +102,66 @@ for (nm in names(fixtures)) {
   cat("wrote fixture:", nm, dim(X), "\n")
 }
 
+# --- adjacency and TOM -------------------------------------------------------
+#
+# adjacency() defaults to corOptions = list(use = 'p') (pairwise.complete.obs),
+# so the same fixture matrices are reused. Each adjacency type is emitted for
+# the power values WGCNA actually uses, then TOM is computed from the unsigned
+# and signed-hybrid networks (the two used in practice) across all TOM types
+# and both denominators.
+
+adj_variants <- list(
+  list(key = "adj_unsigned",  type = "unsigned",      power = 6),
+  list(key = "adj_signed",    type = "signed",        power = 6),
+  list(key = "adj_hybrid",    type = "signed hybrid", power = 6),
+  list(key = "adj_unsigned1", type = "unsigned",      power = 1),
+  list(key = "adj_bicor",     type = "unsigned",      power = 6, corFnc = "bicor")
+)
+
+tom_variants <- list(
+  list(key = "tom_unsigned",       TOMType = "unsigned",         TOMDenom = "min"),
+  list(key = "tom_unsigned_mean",  TOMType = "unsigned",         TOMDenom = "mean"),
+  list(key = "tom_signed",         TOMType = "signed",           TOMDenom = "min"),
+  list(key = "tom_signed_mean",    TOMType = "signed",           TOMDenom = "mean"),
+  list(key = "tom_nowick",         TOMType = "signed Nowick",    TOMDenom = "min"),
+  list(key = "tom_unsigned2",      TOMType = "unsigned 2",       TOMDenom = "min"),
+  list(key = "tom_signed2",        TOMType = "signed 2",         TOMDenom = "min"),
+  list(key = "tom_nowick2",        TOMType = "signed Nowick 2",  TOMDenom = "min")
+)
+
+for (nm in names(fixtures)) {
+  X <- fixtures[[nm]]
+  for (v in adj_variants) {
+    corF <- if (is.null(v$corFnc)) "cor" else v$corFnc
+    A <- suppressWarnings(WGCNA::adjacency(X, type = v$type, power = v$power, corFnc = corF))
+    save_ref(nm, v$key, A)
+  }
+  # Distance adjacency: R's dist() propagates NA, so only compare on complete data.
+  if (!anyNA(X)) {
+    save_ref(nm, "adj_distance",
+             suppressWarnings(WGCNA::adjacency(X, type = "distance")))
+  }
+  # TOM inputs: unsigned network (non-negative) and signed-hybrid network.
+  base_u <- suppressWarnings(WGCNA::adjacency(X, type = "unsigned", power = 6))
+  base_h <- suppressWarnings(WGCNA::adjacency(X, type = "signed hybrid", power = 6))
+  for (v in tom_variants) {
+    # signed-hybrid inputs are non-negative, valid for every TOM type.
+    save_ref(nm, v$key, suppressWarnings(
+      WGCNA::TOMsimilarity(base_h, TOMType = v$TOMType, TOMDenom = v$TOMDenom, verbose = 0)))
+  }
+  # Signed TOM on a keep-sign adjacency exercises the negative branch.
+  # checkAdjMat only admits negative entries when TOMTypeC == 2 ("signed"),
+  # so this is the one type that can receive a keep-sign network.
+  keep_sign <- base_h * 2 - 1
+  save_ref(nm, "ks_tom_signed", suppressWarnings(
+    WGCNA::TOMsimilarity(keep_sign, TOMType = "signed", TOMDenom = "min", verbose = 0)))
+  # Suppression options.
+  save_ref(nm, "tom_suppress", suppressWarnings(
+    WGCNA::TOMsimilarity(base_h, TOMType = "signed", TOMDenom = "min",
+                         suppressTOMForZeroAdjacencies = TRUE, verbose = 0)))
+  save_ref(nm, "tom_suppressneg", suppressWarnings(
+    WGCNA::TOMsimilarity(base_h, TOMType = "signed Nowick", TOMDenom = "min",
+                         suppressNegativeTOM = TRUE, verbose = 0)))
+}
+
 cat("done\n")

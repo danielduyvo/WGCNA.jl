@@ -1,6 +1,7 @@
 using WGCNA
 using Test
 using Random
+using LinearAlgebra: diag, issymmetric
 
 @testset "WGCNA.jl" begin
 
@@ -45,58 +46,98 @@ using Random
         @test a == b
     end
 
-    @testset "cor / bicor vs R oracle" begin
+    @testset "adjacency / TOMsimilarity unit behaviour" begin
+        X = [1.0 2.0 3.0; 2.0 4.0 5.0; 3.0 5.0 9.0; 4.0 8.0 10.0]
+        A = adjacency(X; type = "unsigned", power = 6)
+        @test all(A .>= 0)
+        @test diag(A) ≈ ones(size(A, 1))      # |cor(x,x)| = 1 -> 1^power
+        @test issymmetric(A)
+        # signed maps [-1,1] -> [0,1]; signed hybrid truncates negatives.
+        S = adjacency(X; type = "signed", power = 6)
+        @test all(S .>= 0) && all(S .<= 1)
+        H = adjacency(X; type = "signed hybrid", power = 6)
+        @test all(H .>= 0)
+        # unsigned must be abs(signed) relationship on correlations.
+        C = cor(X; use = "all.obs")
+        @test A ≈ abs.(C) .^ 6
+        @test S ≈ ((1 .+ C) ./ 2) .^ 6
+        @test H ≈ max.(C, 0) .^ 6
+        # TOM: diagonal is 1 and the matrix is symmetric for every type.
+        for tt in ["unsigned", "signed", "signed Nowick", "unsigned 2",
+                   "signed 2", "signed Nowick 2"]
+            T = TOMsimilarity(A; TOMType = tt)
+            @test all(diag(T) .== 1.0)
+            @test issymmetric(T)
+        end
+        # suppress options must not error and keep diagonal.
+        Ts = TOMsimilarity(A; TOMType = "signed", suppressTOMForZeroAdjacencies = true)
+        @test all(diag(Ts) .== 1.0)
+        Tn = TOMsimilarity(A; TOMType = "signed Nowick", suppressNegativeTOM = true)
+        @test all(diag(Tn) .== 1.0) && all(Tn .>= 0)
+        # TOMdist = 1 - TOM.
+        @test TOMdist(A) ≈ 1 .- TOMsimilarity(A)
+        # Distance adjacency: R's 1 - (d/max(d))^2 is monotonically decreasing
+        # in distance, and a pair of identical columns is at distance 0.
+        Z = [0.0 1.0 3.0 7.0; 0.0 1.0 3.0 7.0; 0.0 1.0 3.0 7.0; 0.0 1.0 3.0 7.0]
+        D = adjacency(Z; type = "distance")
+        @test issymmetric(D) && all(D .<= 1 + 1e-12)
+        @test D[1, 1] > D[1, 2] > D[1, 3] > D[1, 4]   # farther -> smaller
+        @test D[1, 1] ≈ 1.0                         # d = 0 -> 1
+        @test D[1, 4] ≈ 0.0                         # d = max -> 0
+        # Degenerate: all columns identical => max(d) = 0, so R yields all NaN.
+        W = [1.0 1.0 1.0; 2.0 2.0 2.0; 3.0 3.0 3.0]
+        @test all(isnan, adjacency(W; type = "distance"))
+    end
+
+    @testset "R oracle equivalence (cor/bicor/adjacency/TOM)" begin
         eqdir = joinpath(@__DIR__, "equivalence")
-        datadir = joinpath(eqdir, "data")
-        refdir = joinpath(eqdir, "ref")
-        if !isdir(datadir)
+        if !isdir(joinpath(eqdir, "data"))
             @info "skipping equivalence tests: run generate_fixtures.R first"
         else
-            using DelimitedFiles
-            function readmat(path)
-                raw, _ = readdlm(path, ',', Any, header = true)
-                M = Matrix{Float64}(undef, size(raw, 1), size(raw, 2))
-                cell(x) = x === missing ? NaN :
-                          x isa AbstractString ? (x == "NA" ? NaN : parse(Float64, x)) : Float64(x)
-                for j in 1:size(raw, 2), i in 1:size(raw, 1)
-                    M[i, j] = cell(raw[i, j])
-                end
-                M
+            include(joinpath(eqdir, "harness.jl"))
+            using .EquivHarness
+            hybrid(X) = begin
+                c = cor(X; use = "pairwise.complete.obs")
+                for i in eachindex(c); c[i] < 0 && (c[i] = 0.0); end
+                c .^ 6
             end
-            ops = [
-                ("cor",          X -> cor(X; use = "pairwise.complete.obs"),   "cor"),
-                ("cor_all",      X -> cor(X; use = "all.obs"),                 "cor_all"),
-                ("bicor",        X -> bicor(X; use = "pairwise.complete.obs"), "bicor"),
-                ("bicor_mpo05",  X -> bicor(X; use = "pairwise.complete.obs", maxPOutliers = 0.05), "bicor_mpo05"),
+            cor_cases = [
+                ("cor",          X -> cor(X; use = "pairwise.complete.obs")),
+                ("cor_all",      X -> cor(X; use = "all.obs")),
+                ("bicor",        X -> bicor(X; use = "pairwise.complete.obs")),
+                ("bicor_mpo05",  X -> bicor(X; use = "pairwise.complete.obs", maxPOutliers = 0.05)),
+                ("adj_unsigned", X -> adjacency(X; type="unsigned", power=6)),
+                ("adj_signed",   X -> adjacency(X; type="signed", power=6)),
+                ("adj_hybrid",   X -> adjacency(X; type="signed hybrid", power=6)),
+                ("adj_unsigned1",X -> adjacency(X; type="unsigned", power=1)),
+                ("adj_bicor",    X -> adjacency(X; type="unsigned", power=6, corFnc="bicor")),
+                ("adj_distance", X -> adjacency(X; type="distance")),
+                ("tom_unsigned", X -> TOMsimilarity(hybrid(X); TOMType="unsigned")),
+                ("tom_unsigned_mean", X -> TOMsimilarity(hybrid(X); TOMType="unsigned", TOMDenom="mean")),
+                ("tom_signed",   X -> TOMsimilarity(hybrid(X); TOMType="signed")),
+                ("tom_signed_mean", X -> TOMsimilarity(hybrid(X); TOMType="signed", TOMDenom="mean")),
+                ("tom_nowick",   X -> TOMsimilarity(hybrid(X); TOMType="signed Nowick")),
+                ("tom_unsigned2",X -> TOMsimilarity(hybrid(X); TOMType="unsigned 2")),
+                ("tom_signed2",  X -> TOMsimilarity(hybrid(X); TOMType="signed 2")),
+                ("tom_nowick2",  X -> TOMsimilarity(hybrid(X); TOMType="signed Nowick 2")),
+                ("tom_suppress", X -> TOMsimilarity(hybrid(X); TOMType="signed", suppressTOMForZeroAdjacencies=true)),
+                ("tom_suppressneg", X -> TOMsimilarity(hybrid(X); TOMType="signed Nowick", suppressNegativeTOM=true)),
+                ("ks_tom_signed", X -> TOMsimilarity(hybrid(X) .* 2 .- 1; TOMType="signed")),
             ]
-            TOL = 1e-10
+            nchecked = 0
             for fx in ["dense", "na", "zerovar", "outliers", "tiny", "wide"]
-                datpath = joinpath(datadir, "$(fx).csv")
-                isfile(datpath) || continue
-                X = readmat(datpath)
-                for (opname, f, refname) in ops
-                    refpath = joinpath(refdir, "$(fx)_$(refname).csv")
-                    isfile(refpath) || continue
-                    A = f(X)
-                    B = readmat(refpath)
-                    maxrel = 0.0
-                    nanmm = 0
-                    for i in axes(A, 1), j in axes(A, 2)
-                        a, b = A[i, j], B[i, j]
-                        if isnan(a) && isnan(b)
-                            continue
-                        elseif isnan(a) != isnan(b)
-                            nanmm += 1
-                        else
-                            d = abs(a - b)
-                            denom = max(abs(a), abs(b))
-                            denom > 0 && (maxrel = max(maxrel, d / denom))
-                        end
+                for (name, f) in cor_cases
+                    r = EquivHarness.check_case(fx, name, f)
+                    r === nothing && continue
+                    ma, mr, nn, ok = r
+                    @testset "$fx/$name" begin
+                        @test nn == 0
+                        @test ok
                     end
-                    @test nanmm == 0
-                    @test maxrel <= TOL
+                    nchecked += 1
                 end
             end
+            @info "checked $nchecked oracle cases"
         end
     end
 end

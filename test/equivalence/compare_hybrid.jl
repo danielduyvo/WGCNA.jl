@@ -26,6 +26,17 @@ mat2(f) = Int.(Matrix(rawcols(f)))
 dmat(f) = Float64.(Matrix(rawcols(f)))
 nmod(v) = length(setdiff(Set(v), 0))
 
+# External branch-split criteria, mirroring the two the R generator defines.
+# R reaches a criterion through `do.call`, so the arguments arrive by name --
+# `tree` always, `dissimMat` only when the criterion wants distances, plus
+# `branch1` (the larger branch) and `branch2`. Rebuilding them by name here is
+# what pins the calling convention, not merely the resulting labels.
+ext_nearest(; branch1, branch2, tree, dissimMat) = minimum(dissimMat[branch1, branch2])
+# Deliberately takes no `dissimMat`, so it only works if the distance matrix is
+# withheld exactly as R withholds it for a criterion that does not want one.
+ext_wide(; branch1, branch2, tree) = length(branch1) + length(branch2)
+const EXT_FNC = Dict("nearest" => ext_nearest, "wide" => ext_wide)
+
 const TREES = Dict{String,HclustResult}()
 const DISTS = Dict{String,Matrix{Float64}}()
 
@@ -61,13 +72,19 @@ function run()
 
     for row in manifest_rows()
         nm = row["fixture"]
-        mcs = parse(Int, row["minModuleSize"])
+        # Recorded as a plain number, matching R: integral values stay on the
+        # integer path so the pre-existing cases are untouched, and fractional
+        # ones exercise the float gates.
+        mcsv = parse(Float64, row["minModuleSize"])
+        mcs = isinteger(mcsv) ? Int(mcsv) : mcsv
         auto = parse(Int, row["cutHeightAuto"]) == 1
         cutstr = row["cutHeight"]
         cut = auto ? nothing : parse(Float64, cutstr)
-        dsint = parse(Int, row["deepSplit"])
-        dslogical = parse(Int, row["deepSplitIsLogical"]) == 1
-        ds = dslogical ? (dsint == 1) : dsint
+        # deepSplit is recorded as the literal R spelling, so a logical stays a
+        # logical and a number stays a number. Hybrid reads the numeric form as a
+        # continuous ladder position, so it must not be narrowed to an Int.
+        dsv = row["deepSplit"]
+        ds = dsv == "TRUE" ? true : dsv == "FALSE" ? false : parse(Float64, dsv)
         pam = parse(Int, row["pamStage"]) == 1
         med = parse(Int, row["useMedoids"]) == 1
         prd = parse(Int, row["pamRespectsDendro"]) == 1
@@ -78,6 +95,20 @@ function run()
         opt(f) = row[f] == "NA" ? nothing : parse(Float64, row[f])
         macs_opt = opt("maxCoreScatter")
         mgap_opt = opt("minGap")
+        # The absolute split-height gate is recorded rather than left to R's
+        # default derivation, which is active (it defaults to refHeight) instead
+        # of neutral, so a replay that omitted it would merge differently.
+        mash_opt = opt("minAbsSplitHeight")
+        extfn = row["extFnc"]
+        extargs = if extfn == ""
+            ()
+        else
+            haskey(EXT_FNC, extfn) || error("unknown extFnc $extfn")
+            emin = parse(Float64, row["extMin"])
+            needs = parse(Int, row["extNeedsDist"]) == 1
+            (externalBranchSplitFnc=(EXT_FNC[extfn],), minExternalSplit=(emin,),
+             externalSplitFncNeedsDistance=(needs,), externalSplitOptions=NamedTuple())
+        end
         file = row["file"]
 
         hc = tree(nm)
@@ -86,7 +117,8 @@ function run()
             WGCNA.cutree_hybrid(hc, D; cutHeight=cut, minClusterSize=mcs,
                                 deepSplit=ds, pamStage=pam, useMedoids=med,
                                 pamRespectsDendro=prd, respectSmallClusters=rsc,
-                                maxCoreScatter=macs_opt, minGap=mgap_opt).labels
+                                maxCoreScatter=macs_opt, minGap=mgap_opt,
+                                minAbsSplitHeight=mash_opt, extargs...).labels
         catch err
             fail_kinds[string(nameof(typeof(err)))] =
                 get(fail_kinds, string(nameof(typeof(err))), 0) + 1
@@ -128,8 +160,12 @@ function run()
     isempty(fail_kinds) || println("thrown: ", fail_kinds)
 
     # Corpus guards: without these a regeneration that produced all-zero labels
-    # would pass every equality test while testing nothing.
-    (npass + nfail == 810) || error("expected 810 cases, manifest has $(npass + nfail)")
+    # would pass every equality test while testing nothing. The exact count is
+    # pinned so a sweep that silently stops generating cases is noticed; bump it
+    # together with the sweeps in generate_hybrid.R.
+    ncases = 995
+    (npass + nfail == ncases) ||
+        error("expected $ncases cases, manifest has $(npass + nfail)")
     (multi >= 300) || error("corpus is too degenerate: only $multi multi-module cases")
     nfail == 0 || exit(1)
 end

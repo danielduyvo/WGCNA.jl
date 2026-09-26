@@ -67,6 +67,21 @@ FIXTURES <- list(
 # `if (cutHeight > max(height)) cutHeight = max(height)` clamp.
 CUT_FRACS <- c(0.05, 0.15, 0.30, 0.55, 0.85, 2.0)
 MINCLUSTER <- c(4L, 10L, 25L)
+
+# External branch-split criteria. R reaches these through do.call, so a callback
+# is handed its arguments by name: `tree` always, `dissimMat` only when the
+# criterion says it wants distances, plus `branch1` (the larger branch) and
+# `branch2`. The comparator in compare_hybrid.jl rebuilds these same two by
+# name, which is what pins the calling convention rather than just the result.
+ext_nearest <- function(branch1, branch2, tree, dissimMat) {
+    min(dissimMat[branch1, branch2, drop = FALSE])
+}
+ext_wide <- function(branch1, branch2, tree) {
+    # Merge only when the combined branches are large, so the criterion ignores
+    # the distances entirely and must be callable without dissimMat.
+    length(branch1) + length(branch2)
+}
+EXTFNC <- list(nearest = ext_nearest, wide = ext_wide)
 # Hybrid reads deepSplit as a rung on the core-scatter ladder, not as a switch:
 # FALSE/TRUE are the logical extremes and 1..4 the numeric rungs WGCNA uses.
 DEEPSPLIT <- list(FALSE, TRUE, 0L, 1L, 2L, 3L, 4L)
@@ -75,6 +90,7 @@ USEMEDOIDS <- c(FALSE, TRUE)
 RESPECTSMALL <- c(TRUE, FALSE)
 
 tagcut <- function(frac) gsub("\\.", "_", format(frac))
+tagmcs <- function(m) gsub("\\.", "p", format(m))
 tagds <- function(ds) if (is.logical(ds)) tolower(as.character(ds)) else as.character(ds)
 tagb <- function(b) if (b) "T" else "F"
 
@@ -86,20 +102,27 @@ nerr <- 0L
 # 0.99 * (max - refHeight) + refHeight derivation from refMerge, rather than
 # being handed the number.
 record <- function(fx, nm, mcs, cut, res, ds, pam, med, prd, rsc,
-                   mcsScatter = NA_real_, minGap = NA_real_) {
+                   mcsScatter = NA_real_, minGap = NA_real_,
+                   extFnc = "", extMin = NA_real_, extNeedsDist = NA_integer_,
+                   absSplit = NA_real_) {
     file <- paste0(nm, ".csv")
     write.csv(data.frame(label = as.integer(res)), file.path(REFDIR, file),
               row.names = FALSE)
+    # deepSplit is written as the literal R spelling, not an integer. Hybrid reads
+    # it as a continuous position on the core-scatter ladder, so a fractional
+    # value is legal and interpolates between defaults; recording only
+    # as.integer(ds) would lose that and make a truncating port look correct.
     manifest[[length(manifest) + 1L]] <<- data.frame(
         fixture = fx$name, case = nm, minModuleSize = mcs,
         cutHeight = if (is.null(cut)) NA_real_ else cut,
         cutHeightAuto = as.integer(is.null(cut)),
-        deepSplit = as.integer(ds),
-        deepSplitIsLogical = as.integer(is.logical(ds)),
+        deepSplit = if (is.logical(ds)) as.character(ds) else format(ds),
         pamStage = as.integer(pam), useMedoids = as.integer(med),
         pamRespectsDendro = as.integer(prd),
         respectSmallClusters = as.integer(rsc),
         maxCoreScatter = mcsScatter, minGap = minGap,
+        minAbsSplitHeight = absSplit,
+        extFnc = extFnc, extMin = extMin, extNeedsDist = extNeedsDist,
         file = file, stringsAsFactors = FALSE)
 }
 
@@ -133,6 +156,96 @@ for (fx in FIXTURES) {
                prd = TRUE, rsc = TRUE)
         summaries <- c(summaries,
                        sprintf("%-34s modules=%d", cname, nmod(res)))
+    }
+
+    # Fractional deepSplit. Hybrid treats the value as a continuous position on
+    # the core-scatter ladder and interpolates the default thresholds at it, so
+    # these are legal inputs whose answers differ from the neighbouring integers.
+    # A port that rounds or truncates deepSplit would pass every integer case
+    # above and still be wrong here, which is exactly what this block is for.
+    for (mcs in MINCLUSTER) for (ds in c(0.5, 1.5, 2.25, 2.9, 3.5)) {
+        cut <- 0.55 * maxh
+        cname <- sprintf("%s_mcs%d_f0_55_dsf%s", nm, mcs,
+                         gsub("\\.", "p", format(ds)))
+        res <- tryCatch(
+            suppressWarnings(cutreeDynamic(hc, cutHeight = cut, deepSplit = ds,
+                                           minClusterSize = mcs, method = "hybrid",
+                                           distM = D, verbose = 0)),
+            error = function(e) { nerr <<- nerr + 1L; rep(NA_integer_, n) })
+        record(fx, cname, mcs, cut, res, ds = ds, pam = TRUE, med = FALSE,
+               prd = TRUE, rsc = TRUE)
+        summaries <- c(summaries,
+                       sprintf("%-34s modules=%d", cname, nmod(res)))
+    }
+
+    # External branch splits. R only consults a criterion when its own size,
+    # scatter, gap and height gates have all declined to merge and both branches
+    # are still basic, so maxAbsCoreScatter/minAbsGap are pushed out of reach
+    # here to guarantee the criterion is reached. `minGap` is recorded because
+    # that is the column the comparator replays it through.
+    # The criterion is only reached once *both* branches clear the size gate, so
+    # minClusterSize has to stay small or it goes unconsulted on most fixtures and
+    # the whole family compares equal to its own baseline. The thresholds
+    # straddle the observed criterion values (nearest-pair distance ~2.9-19.3,
+    # combined branch size ~8-27) so some cases merge and some refuse; 21 of the
+    # 60 cases below land on a different labelling than the same run without a
+    # criterion, which is what makes the family worth replaying.
+    #
+    # minClusterSize is 4 and not 2 because R 1.63.1 cannot complete the smaller
+    # case: when a criterion merges before any of its own size/scatter/gap gates
+    # has run, R reads a `SmallerFailSize` it never assigned and dies with
+    # "object 'SmallerFailSize' not found". Julia seeds that flag with R's own
+    # FALSE default instead, so it returns a labelling where R errors; that is
+    # the one deliberate behavioural difference in this path.
+    for (mcs in c(4L)) for (fn in c("nearest", "wide"))
+      for (emin in c(3.0, 10.0, 12, 24)) for (frac in c(0.30, 0.55)) {
+        if (fn == "nearest" && emin > 12) next
+        if (fn == "wide" && emin < 10) next
+        cut <- frac * maxh
+        needs <- fn == "nearest"
+        cname <- sprintf("%s_ext%s_e%s_f%s_mcs%d", nm, fn,
+                         gsub("\\.", "_", format(emin)), tagcut(frac), mcs)
+        res <- tryCatch(
+            suppressWarnings(do.call(cutreeDynamic, c(
+                list(hc, cutHeight = cut, deepSplit = 1L, minClusterSize = mcs,
+                     method = "hybrid", distM = D, verbose = 0,
+                     maxAbsCoreScatter = 1e6, minAbsGap = -1e6,
+                     minAbsSplitHeight = -1e6,
+                     externalBranchSplitFnc = list(EXTFNC[[fn]]),
+                     minExternalSplit = emin,
+                     externalSplitFncNeedsDistance = needs), list()))),
+            error = function(e) { nerr <<- nerr + 1L; rep(NA_integer_, n) })
+        record(fx, cname, mcs, cut, res, ds = 1L, pam = TRUE, med = FALSE,
+               prd = TRUE, rsc = TRUE, mcsScatter = 1e6, minGap = -1e6,
+               extFnc = fn, extMin = emin, extNeedsDist = as.integer(needs),
+               absSplit = -1e6)
+        summaries <- c(summaries,
+                       sprintf("%-40s modules=%d", cname, nmod(res)))
+    }
+
+    # Fractional minClusterSize. R never narrows the argument: the size gate is
+    # `branch.size < minClusterSize` and `.CoreSize` is built from
+    # `minClusterSize/2 + 1`, both float, so a fractional value is legal and
+    # lands between the neighbouring integers. A port that narrowed to an
+    # Integer would reject these, and one that truncated them would pass every
+    # integer case above and still be wrong. 2 and 2.25 are kept as a pair on
+    # purpose: they straddle the first branch size that clears the gate, so
+    # rounding or truncating either way changes the labels.
+    for (mcs in c(2, 2.25, 2.5, 3.5, 4.5)) {
+        for (frac in c(0.30, 0.55)) {
+            cut <- frac * maxh
+            cname <- sprintf("%s_mcsf%s_f%s", nm, tagmcs(mcs), tagcut(frac))
+            res <- tryCatch(
+                suppressWarnings(cutreeDynamic(hc, cutHeight = cut, deepSplit = 1L,
+                                               minClusterSize = mcs,
+                                               method = "hybrid",
+                                               distM = D, verbose = 0)),
+                error = function(e) { nerr <<- nerr + 1L; rep(NA_integer_, n) })
+            record(fx, cname, mcs, cut, res, ds = 1L, pam = TRUE, med = FALSE,
+                   prd = TRUE, rsc = TRUE)
+            summaries <- c(summaries,
+                           sprintf("%-34s modules=%d", cname, nmod(res)))
+        }
     }
 
     # cutHeight = NULL, so Julia must reproduce R's own derivation from refHeight.

@@ -209,15 +209,51 @@ one expects from R's repeated C-level `cutree` calls versus a single pass.
 Both methods are verified against `dynamicTreeCut` 1.63.1 itself, not against a
 transcription of it:
 
-- 792 tree cases (`generate_treecut.R` / `compare_treecut.jl`), 648 direct and
-  144 through the `cutreeDynamic` dispatcher, across four dendrograms, both
-  `minModuleSize` values, shallow and deep, and cuts above, at and below the
-  tree;
-- 810 hybrid cases (`generate_hybrid.R` / `compare_hybrid.jl`) over five
-  fixtures, covering auto and explicit cut heights, `minModuleSize` 4 and 10,
-  `deepSplit` in every rung 0-4 plus both logicals, centroid and medoid PAM,
-  `pamRespectsDendro` both ways, `respectSmallClusters` both ways, and explicit
-  `maxCoreScatter`/`minGap` overrides.
+- 840 tree cases (`generate_treecut.R` / `compare_treecut.jl`), 696 direct and
+  144 through the `cutreeDynamic` dispatcher, across six dendrograms,
+  `minModuleSize` 10/20/30 plus fractional values, shallow and deep, and cuts
+  above, at and below the tree;
+- 995 hybrid cases (`generate_hybrid.R` / `compare_hybrid.jl`) over five
+  fixtures, covering auto and explicit cut heights, `minModuleSize` 4, 10, 25
+  plus fractional values, `deepSplit` in every rung 0-4 plus both logicals plus
+  fractional rungs, centroid and medoid PAM, `pamRespectsDendro` both ways,
+  `respectSmallClusters` both ways, `maxPamDist` overrides, explicit
+  `maxCoreScatter`/`minGap` overrides, and external branch-split criteria with
+  and without the distance matrix.
+
+Both `minClusterSize` and `deepSplit` are `Real` rather than `Integer` in R, and
+both are used as plain numbers: the size gate is `branch.size < minClusterSize`,
+the core size starts from `minClusterSize/2 + 1`, and `deepSplit` indexes a
+threshold ladder. A fractional value therefore lands *between* the neighbouring
+integers rather than collapsing onto one, so the corpora carry fractional
+families for each. Rounding or truncating any of them passes every integer case
+and still returns the wrong labels.
+
+External branch splits are reached through `do.call`, so a criterion is handed
+its arguments *by name*: `tree` always, `dissimMat` only when the criterion
+declares that it wants distances, and `branch1`/`branch2` for the larger and
+smaller branch. A positional port satisfies none of that, so the corpora rebuild
+two criteria by name -- one that reads `dissimMat` and one that deliberately
+does not, so that withholding the matrix is itself pinned. The family is built
+to bite: forcing every criterion to refuse fails 21 of the 995 cases, and
+swapping `branch1` with `branch2` fails 15.
+
+Three deliberate divergences from R, all in the direction of reporting a problem
+clearly instead of dying obscurely later:
+
+- a negative `minClusterSize` is rejected at the argument, where R continues and
+  then dies inside `if (NaN > maxAbsCoreScatter)` with `missing value where
+  TRUE/FALSE needed` once the core size reaches zero;
+- a criterion that merges before any size/scatter/gap gate has run leaves R
+  reading a `SmallerFailSize` it never assigned, so R 1.63.1 dies with `object
+  'SmallerFailSize' not found` (reproducible at `minClusterSize=2` with a
+  criterion). Julia seeds that flag with R's own `FALSE` default and returns a
+  labelling. This is why the corpus pins that path at `minClusterSize=4`;
+- R's `.processIndividualCluster` reads a `minTailRunlength` that is not bound
+  anywhere in the package, but the guard is `runlens[i] < minTailRunlength` and
+  `cuts.bool` can only fire where `heidiff` strictly decreases. For a valid
+  `hclust` table the heights are non-decreasing, so `heidiff` is too and that
+  line is unreachable. Julia implements the same rule rather than the R crash.
 
 Module counts, partition membership *and* module numbering match exactly, so the
 stable-sort tie rules are pinned too, not just the grouping. Both corpora run

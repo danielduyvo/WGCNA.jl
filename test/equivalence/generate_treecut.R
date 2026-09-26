@@ -76,6 +76,7 @@ MINCLUSTER <- c(10L, 20L, 30L)
 DEEPSPLIT <- list(FALSE, TRUE, 1L, 4L)
 
 tagcut <- function(frac) gsub("\\.", "_", format(frac))
+tagmcs <- function(m) gsub("\\.", "p", format(m))
 tagds <- function(ds) if (is.logical(ds)) tolower(as.character(ds)) else as.character(ds)
 
 # Every reference case is recorded in a manifest holding the *actual* cut height
@@ -136,6 +137,27 @@ for (fx in FIXTURES) {
                    nm, mcs, cut, res, FALSE)
         }
     }
+    # Fractional minModuleSize. R keeps the argument as a plain number -- the
+    # static-cut gate is `sort1 >= minsize1`, the refinement gate is
+    # `module.size < minModuleSize`, and the attach size is `2 * minModuleSize`
+    # -- so a fractional value is legal and lands between the neighbouring
+    # integers. A port that narrowed the argument to an Integer would reject
+    # these, and one that truncated them would pass every integer case above and
+    # still be wrong. 2 and 2.5 are kept as a pair on purpose: they straddle the
+    # first branch size that clears the gate, so rounding either way shows up.
+    for (mcs in c(2, 2.5, 3.5, 4.5)) {
+        for (frac in c(0.30, 0.55)) {
+            cut <- frac * maxh
+            res <- tryCatch(
+                cutreeDynamicTree(hc, maxTreeHeight = cut, deepSplit = TRUE,
+                                  minModuleSize = mcs),
+                error = function(e) rep(NA_integer_, fx$n))
+            record("tree", sprintf("%s_tree_mcsf%s_f%s_dsT",
+                                   nm, tagmcs(mcs), tagcut(frac)),
+                   nm, mcs, cut, res, TRUE)
+        }
+    }
+
     # cutHeight = NULL exercises the internal 0.99 * max(height) clamp.
     for (mcs in MINCLUSTER) {
         for (ds in DEEPSPLIT) {

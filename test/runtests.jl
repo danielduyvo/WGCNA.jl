@@ -697,6 +697,90 @@ end
                                                      distM=ones(3, 3))
         end
 
+        @testset "minClusterSize is a Real, as in R" begin
+            # R keeps the argument as a plain number, so a fractional value is
+            # legal and lands between the neighbouring integers. Both methods
+            # have to accept it, and a truncating port would silently return the
+            # labelling for the lower integer instead.
+            for meth in ("tree", "hybrid")
+                @test cutreeDynamic(A; cutHeight=1.5, minClusterSize=2.5,
+                                    method=meth, verbose=0) isa Vector{Int}
+                # Integer values keep working through the widened signature.
+                @test cutreeDynamic(A; cutHeight=1.5, minClusterSize=2,
+                                    method=meth, verbose=0) isa Vector{Int}
+            end
+            # A negative size is rejected at the argument. R does not check and
+            # instead dies much later, inside `if (NaN > maxAbsCoreScatter)`,
+            # with "missing value where TRUE/FALSE needed".
+            for meth in ("tree", "hybrid")
+                @test_throws ArgumentError cutreeDynamic(A; cutHeight=1.5,
+                                                         minClusterSize=-1,
+                                                         method=meth, verbose=0)
+            end
+        end
+
+        @testset "external branch splits" begin
+            # R reaches a criterion through do.call, so the arguments arrive by
+            # name: `tree` always, `dissimMat` only when the criterion asks for
+            # distances, and `branch1` is the larger branch. A positional port
+            # cannot satisfy any of that, so what is pinned here is the calling
+            # convention itself. The labelled results are covered by the oracle
+            # corpus below, which fails 21 of its cases if a criterion is forced
+            # to refuse and 15 if branch1/branch2 are swapped.
+            REFX = joinpath(EQDIR, "ref")
+            rawx(f) = readdlm(joinpath(REFX, f * ".csv"), ',', Any; header=true)[1]
+            vecx(f) = vec(rawx(f))
+            hcx = HclustResult(Int.(Matrix(rawx("hy_lumpy_merge"))),
+                               Float64.(vecx("hy_lumpy_height")),
+                               Int.(vecx("hy_lumpy_order")), String[], "average",
+                               nothing)
+            Dx = permutedims(Float64.(Matrix(rawx("hy_lumpy_dist"))))
+            # Thresholds that leave R's own gates unable to merge, so a criterion
+            # is reached; 3.0 sits inside the observed nearest-pair distances on
+            # this fixture, so it really does change the outcome.
+            base = (cutHeight=0.30 * maximum(hcx.height), minClusterSize=4,
+                    method="hybrid", distM=Dx, verbose=0,
+                    maxAbsCoreScatter=1e6, minAbsGap=-1e6, minAbsSplitHeight=-1e6,
+                    externalSplitOptions=NamedTuple(), minExternalSplit=(3.0,))
+
+            seen, bigfirst, sametree, samemat = Ref(0), Ref(true), Ref(true), Ref(true)
+            kw(; branch1, branch2, tree, dissimMat) =
+                (seen[] += 1; bigfirst[] &= length(branch1) >= length(branch2);
+                 sametree[] &= tree === hcx; samemat[] &= dissimMat == Dx; 0.0)
+            @test cutreeDynamic(hcx; base..., externalBranchSplitFnc=(kw,),
+                                externalSplitFncNeedsDistance=(true,)) isa Vector{Int}
+            @test seen[] > 0        # the criterion is actually reached
+            @test bigfirst[]        # branch1 is the larger branch
+            @test sametree[]        # `tree` is injected, and it is the dendrogram
+            # By value, not identity: R hands the criterion the caller's own
+            # matrix (having already zeroed its diagonal in place), while Julia
+            # injects the working copy it built to avoid mutating caller data.
+            @test samemat[]
+
+            # Declares no `dissimMat`, so this works only if the distance matrix
+            # is withheld exactly as R withholds it. Were it passed anyway, the
+            # undeclared keyword would be a MethodError.
+            seen[] = 0
+            nod(; branch1, branch2, tree) = (seen[] += 1; 0.0)
+            @test cutreeDynamic(hcx; base..., externalBranchSplitFnc=(nod,),
+                                externalSplitFncNeedsDistance=(false,)) isa Vector{Int}
+            @test seen[] > 0
+
+            # The criterion is not inert: a value below the threshold merges and
+            # the labelling differs from the same run with no criterion at all.
+            merged = cutreeDynamic(hcx; base..., externalBranchSplitFnc=(kw,),
+                                   externalSplitFncNeedsDistance=(true,))
+            @test merged != cutreeDynamic(hcx; base...)
+
+            # minExternalSplit is mandatory once a criterion is supplied, which is
+            # R's "'minExternalBranchSplit' must be given."
+            @test_throws ArgumentError cutreeDynamic(hcx; cutHeight=base.cutHeight,
+                                                     minClusterSize=4,
+                                                     method="hybrid", distM=Dx,
+                                                     verbose=0,
+                                                     externalBranchSplitFnc=(nod,))
+        end
+
         @testset "label vectors are well formed" begin
             for hc in (A, C, D, E), cut in (0.25, 0.5, 1.0), mcs in (2, 3),
                 ds in (true, false)
@@ -749,7 +833,10 @@ end
 
         for row in rows
             nm, kind = row["fixture"], row["kind"]
-            mcs = parse(Int, row["minModuleSize"])
+            # Recorded as a plain number, matching R: integral values keep
+            # the integer path, fractional ones exercise the float gates.
+            mcsv = parse(Float64, row["minModuleSize"])
+            mcs = isinteger(mcsv) ? Int(mcsv) : mcsv
             cutstr = row["cutHeight"]
             cut = cutstr == "NA" ? nothing : parse(Float64, cutstr)
             dsint = parse(Int, row["deepSplit"])
@@ -782,12 +869,22 @@ end
         # silently produced all-zero labels would still pass every equality
         # test while exercising none of the algorithm, and a future edit that
         # shrank the corpus would go unnoticed.
-        @test npass["tree"] == 648
+        @test npass["tree"] == 696
         @test npass["disp"] == 144
         @test length(groups_with_module) >= 30
         @test length(multi) >= 10
     end
     end
+
+            # External branch-split criteria, mirroring the R generator. R
+            # dispatches on argument *names* via do.call, so these take keyword
+            # arguments: `tree` always, `dissimMat` only when the criterion wants
+            # distances, plus `branch1` (the larger branch) and `branch2`. The
+            # second deliberately omits `dissimMat`, so it only works if the
+            # distance matrix is withheld exactly as R withholds it.
+            ext_nearest(; branch1, branch2, tree, dissimMat) = minimum(dissimMat[branch1, branch2])
+            ext_wide(; branch1, branch2, tree) = length(branch1) + length(branch2)
+            EXT_FNC = Dict("nearest" => ext_nearest, "wide" => ext_wide)
 
     @testset "R oracle equivalence (cutreeHybrid)" begin
         REFD = joinpath(EQDIR, "ref")
@@ -817,17 +914,36 @@ end
         nmodc = Dict{Int,Int}()
         for row in rows
             fx = row["fixture"]
-            mcs = parse(Int, row["minModuleSize"])
+            # Recorded as a plain number, matching R: integral values keep
+            # the integer path, fractional ones exercise the float gates.
+            mcsv = parse(Float64, row["minModuleSize"])
+            mcs = isinteger(mcsv) ? Int(mcsv) : mcsv
             auto = parse(Int, row["cutHeightAuto"]) == 1
             cut = auto ? nothing : parse(Float64, row["cutHeight"])
-            dsint = parse(Int, row["deepSplit"])
-            dslogical = parse(Int, row["deepSplitIsLogical"]) == 1
-            ds = dslogical ? (dsint == 1) : dsint
+            # deepSplit is stored as the literal R spelling. Hybrid reads the
+            # numeric form as a continuous ladder position, so a fractional value
+            # must stay fractional rather than being narrowed to an Int.
+            dsv = row["deepSplit"]
+            ds = dsv == "TRUE" ? true : dsv == "FALSE" ? false : parse(Float64, dsv)
             pam = parse(Int, row["pamStage"]) == 1
             med = parse(Int, row["useMedoids"]) == 1
             prd = parse(Int, row["pamRespectsDendro"]) == 1
             rsc = parse(Int, row["respectSmallClusters"]) == 1
             optf(f) = row[f] == "NA" ? nothing : parse(Float64, row[f])
+            # The absolute split-height gate is recorded rather than left to R's
+            # default derivation, which is active (refHeight) rather than
+            # neutral, so a replay omitting it would merge differently.
+            mash_opt = optf("minAbsSplitHeight")
+            extfn = row["extFnc"]
+            extargs = if extfn == ""
+                ()
+            else
+                emin = parse(Float64, row["extMin"])
+                needs = parse(Int, row["extNeedsDist"]) == 1
+                (externalBranchSplitFnc=(EXT_FNC[extfn],), minExternalSplit=(emin,),
+                 externalSplitFncNeedsDistance=(needs,),
+                 externalSplitOptions=NamedTuple())
+            end
             file = row["file"]
 
             hc = htree(fx); D = hdist(fx)
@@ -835,7 +951,9 @@ end
                                      deepSplit=ds, pamStage=pam, useMedoids=med,
                                      pamRespectsDendro=prd, respectSmallClusters=rsc,
                                      maxCoreScatter=optf("maxCoreScatter"),
-                                     minGap=optf("minGap")).labels
+                                     minGap=optf("minGap"),
+                                     minAbsSplitHeight=mash_opt,
+                                     extargs...).labels
             want = Int.(vec1(replace(file, ".csv" => "")))
 
             @testset "$file" begin
@@ -850,7 +968,7 @@ end
             k = nmod(want); nmodc[k] = get(nmodc, k, 0) + 1
         end
         @info "checked $(npass + nfail) hybrid oracle cases"
-        @test npass + nfail == 810
+        @test npass + nfail == 995
         multi = sum(v for (k,v) in nmodc if k > 1)
         @test multi >= 300
         @test nfail == 0

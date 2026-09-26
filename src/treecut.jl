@@ -78,7 +78,7 @@ end
 
 # Cut the tree at a fixed height, keep the branches at least `minsize1` long,
 # and relabel them 1..no_modules by descending size. Everything else is -1.
-function _cut_tree_static(hc::HclustResult, heightcutoff::Float64, minsize1::Int)
+function _cut_tree_static(hc::HclustResult, heightcutoff::Float64, minsize1::Real)
     labelpred = cutree(hc; h=heightcutoff)
     modulename, counts = _labels_by_desc_count(labelpred)
     no_modules = count(>=(minsize1), counts)
@@ -129,7 +129,7 @@ end
 
 # Relabel the surviving modules 1..no_modules by descending size, dropping any
 # below `minsize1`. Unlike `.cutTreeStatic` the untouched leaves are 0, not -1.
-function _assign_module_number(labelpred::AbstractVector{<:Integer}, minsize1::Int)
+function _assign_module_number(labelpred::AbstractVector{<:Integer}, minsize1::Real)
     modulename, counts = _labels_by_desc_count(labelpred[labelpred .> 0])
     no_modules = count(>=(minsize1), counts)
     colorhelp = zeros(Int, length(labelpred))
@@ -153,8 +153,8 @@ end
 # `useMean` picks the comparison height: 0 = mean, 1 = midpoint toward the max,
 # -1 = midpoint toward the min. It is also the recursion's termination guard --
 # R escalates 0 -> 1 -> -1 and stops, so the depth is bounded at three.
-function _process_individual_cluster(CH::Matrix{Float64}, cminModuleSize::Int,
-                                     cminAttachModuleSize::Int,
+function _process_individual_cluster(CH::Matrix{Float64}, cminModuleSize::Real,
+                                     cminAttachModuleSize::Real,
                                      minTailRunlength::Int, useMean::Int)
     no_cnodes = size(CH, 1)
     h = view(CH, :, 2)
@@ -244,7 +244,7 @@ end
 # `method = "tree"`: static cut, then repeatedly deep-split each surviving
 # branch until the number of branches stops changing (or `deepSplit` is off).
 function cutree_dynamic_tree(hc::HclustResult, maxTreeHeight::Union{Real,Nothing},
-                             deepSplit, minModuleSize::Int)
+                             deepSplit, minModuleSize::Real)
     n = length(hc.order)
     # R's cutree() rejects a merge matrix with no rows, so a single-leaf
     # "dendrogram" is an error there rather than a degenerate result.
@@ -281,7 +281,10 @@ function cutree_dynamic_tree(hc::HclustResult, maxTreeHeight::Union{Real,Nothing
     clupos = _locate_cluster(Int.(view(demdrohei, :, 3)))
     clupos === nothing && return zeros(Int, n)
 
-    minTailRunlength = fld(minModuleSize, 3) + 1
+    # `fld` on a Real truncates toward zero, which is what R's integer
+    # division would have done had it used one; see the note on
+    # `minTailRunlength` below.
+    minTailRunlength = trunc(Int, minModuleSize / 3) + 1
     attach = 2 * minModuleSize
     deep = !_r_is_false(deepSplit)
 
@@ -357,8 +360,8 @@ O(n) memory.
 function cutreeDynamicTree(dendro::HclustResult;
                            maxTreeHeight::Union{Real,Nothing}=1,
                            deepSplit=true,
-                           minModuleSize::Integer=50)
-    return cutree_dynamic_tree(dendro, maxTreeHeight, deepSplit, Int(minModuleSize))
+                           minModuleSize::Real=50)
+    return cutree_dynamic_tree(dendro, maxTreeHeight, deepSplit, minModuleSize)
 end
 
 # ---------------------------------------------------------------------------
@@ -401,7 +404,7 @@ end
 
 # R: `.CoreSize(BranchSize, minClusterSize)`. A branch's core is roughly half its
 # minimum size, inflated by the square root of the excess.
-function _core_size(branchsize::Int, minclustersize::Int)
+function _core_size(branchsize::Int, minclustersize::Real)
     base = minclustersize / 2 + 1
     base < branchsize || return branchsize
     return trunc(Int, base + sqrt(branchsize - base))
@@ -412,7 +415,7 @@ end
 # merge criteria compare against `maxAbsCoreScatter`. Note it divides by
 # `coresize - 1`, not by `coresize`, and includes the zero diagonal.
 function _core_scatter_of(distM::AbstractMatrix{Float64}, sngs::AbstractVector{Int},
-                          minclustersize::Int)
+                          minclustersize::Real)
     coresize = _core_size(length(sngs), minclustersize)
     core = sngs[1:coresize]
     sub = @view distM[core, core]
@@ -503,7 +506,7 @@ Returns a named tuple with the module labels plus the `cores`, `smallLabels` and
 """
 function cutree_hybrid(dendro::HclustResult, distM::AbstractMatrix{<:Real};
                        cutHeight::Union{Real,Nothing}=nothing,
-                       minClusterSize::Integer=20,
+                       minClusterSize::Real=20,
                        deepSplit=1,
                        maxCoreScatter::Union{Real,Nothing}=nothing,
                        minGap::Union{Real,Nothing}=nothing,
@@ -532,7 +535,20 @@ function cutree_hybrid(dendro::HclustResult, distM::AbstractMatrix{<:Real};
                             "$(npoints)x$(npoints), got " *
                             "$(size(distM, 1))x$(size(distM, 2))."))
     end
-    mcs = Int(minClusterSize)
+    # R uses minClusterSize as a plain number throughout -- `minClusterSize/2 + 1`
+    # in `.CoreSize` and `branch.size < minClusterSize` in the score vector are
+    # both float operations -- so a fractional value is legal and lands between
+    # the neighbouring integers. Narrowing to Int here would reject inputs R
+    # accepts and would change which branches clear the size gate.
+    #
+    # A negative size is the one deliberate divergence: R does not check for it,
+    # and instead dies later inside `if (NaN > maxAbsCoreScatter)` with
+    # "missing value where TRUE/FALSE needed" once the core size goes to zero.
+    # Failing at the argument is the same verdict with a message that says which
+    # argument is wrong.
+    (minClusterSize >= 0) || throw(ArgumentError(
+        "minClusterSize must be non-negative, got $minClusterSize"))
+    mcs = Float64(minClusterSize)
     # R mutates the diagonal of the caller's matrix in place; work on a local
     # copy so a caller's data is not silently changed.
     Dd = iszero(diag(distM)) ? Matrix{Float64}(distM) :
@@ -563,11 +579,19 @@ function cutree_hybrid(dendro::HclustResult, distM::AbstractMatrix{<:Real};
 
     # R: `if (is.logical(deepSplit)) deepSplit = as.integer(deepSplit) * 3`, then
     # `deepSplit = deepSplit + 1`. A logical FALSE/TRUE lands on rungs 1 and 4; a
-    # number is used as a rung index directly and shifted by one.
-    ds = deepSplit isa Bool ? (deepSplit ? 3 : 0) : Int(deepSplit)
+    # number is used as a rung position directly and shifted by one.
+    #
+    # The rung is a *continuous* position, not an index: R range-checks the
+    # shifted value and then feeds it to `.interpolate`, which interpolates
+    # linearly and clamps at both ends. So `deepSplit = 1.5` is legal and lands
+    # halfway between the first and second default thresholds. Truncating to an
+    # integer here would silently pick a different threshold for every fractional
+    # input, so the shift and the range check both stay in floating point.
+    ds = deepSplit isa Bool ? (deepSplit ? 3.0 : 0.0) : Float64(deepSplit)
     ds += 1
     (1 <= ds <= _NSPLITDEFAULTS) || throw(ArgumentError(
-        "Parameter deepSplit (value $ds) out of range: allowable range is 0 " *
+        # R builds this with paste(), which puts a space before the closing paren.
+        "Parameter deepSplit (value $ds ) out of range: allowable range is 0 " *
         "through $(_NSPLITDEFAULTS - 1)"))
 
     mcscore = maxCoreScatter === nothing ? _interpolate(_DEFMCS, ds) : Float64(maxCoreScatter)
@@ -591,6 +615,57 @@ function cutree_hybrid(dendro::HclustResult, distM::AbstractMatrix{<:Real};
         Any[e for e in externalSplitOptions]
     end
     extneeds = collect(externalSplitFncNeedsDistance)
+
+    # R: `do.call(externalBranchSplitFnc[[es]], c(args, list(branch1=..., branch2=...)))`
+    # where `args` is the per-criterion option list with `$tree` and (unless
+    # the criterion opts out) `$dissimMat` grafted on beforehand. Because
+    # `do.call` dispatches on names, the callback is reached entirely through its
+    # parameter names: `tree` is always available, `dissimMat` only when the
+    # criterion wants distances, and `branch1`/`branch2` name the larger and
+    # smaller branch. A positional port would hand the callback the wrong
+    # arguments in the common named-options case, so named options are passed as
+    # keywords here too; bare positional options are appended ahead of the
+    # branches, which is the order R's `do.call` fills remaining formals in.
+    extargs = Vector{Any}[]
+    extkw = Vector{Vector{Pair{Symbol,Any}}}()
+    for es in 1:nextext
+        o = extopts[es]
+        pos = Any[]
+        kwp = Pair{Symbol,Any}[]
+        if o isa NamedTuple
+            append!(kwp, collect(Base.pairs(o)))
+        elseif o isa AbstractDict
+            append!(kwp, [Symbol(k) => v for (k, v) in o])
+        elseif o isa Pair
+            push!(kwp, Symbol(first(o)) => last(o))
+        elseif o isa Tuple || o isa AbstractVector
+            append!(pos, o)
+        else
+            push!(pos, o)
+        end
+        # `dissimMat` is withheld when the criterion explicitly says it does not
+        # need distances; R only adds it when the flag is TRUE or absent. The
+        # working copy is handed over rather than the caller's own matrix: R
+        # passes the original after having zeroed its diagonal in place, while
+        # here the copy exists precisely so the caller's data is left alone. The
+        # values a criterion reads are identical either way.
+        if isempty(extneeds) || extneeds[es]
+            push!(kwp, :dissimMat => Dd)
+        end
+        push!(kwp, :tree => dendro)
+        push!(extargs, pos)
+        push!(extkw, kwp)
+    end
+
+
+    # R initializes `branch.failSize` to FALSE and then reads a loop-scoped
+    # `SmallerFailSize` that only the two score branches ever assign. R happens
+    # to get away with it because the first merge is always two singletons and
+    # always clears the size gate, but an external split can merge before any
+    # score branch has run, and then R would read an unset variable. Seeding it
+    # with R's own FALSE default keeps the common path identical and gives the
+    # external path a defined answer instead of an undefined-variable error.
+    SmallerFailSize = false
 
     IndMergeToBranch = zeros(Int, nmerge)
     onBranch = zeros(Int, npoints)
@@ -674,7 +749,8 @@ function cutree_hybrid(dendro::HclustResult, distM::AbstractMatrix{<:Real};
                 es = 0
                 while es < nextext && !DoMerge
                     es += 1
-                    extsplit = extf[es](branch1, branch2, extopts[es])
+                    extsplit = extf[es](extargs[es]...; branch1=branch1,
+                                        branch2=branch2, extkw[es]...)
                     DoMerge = extsplit < nexts[es]
                 end
             end
@@ -995,7 +1071,7 @@ which is what R does.
 """
 function cutreeDynamic(dendro::HclustResult;
                        cutHeight::Union{Real,Nothing}=nothing,
-                       minClusterSize::Integer=20,
+                       minClusterSize::Real=20,
                        method::AbstractString="hybrid",
                        deepSplit=nothing,
                        distM=nothing,
@@ -1027,6 +1103,6 @@ function cutreeDynamic(dendro::HclustResult;
 
     # deepSplit defaults to FALSE for method = "tree" in R.
     ds = deepSplit === nothing ? false : deepSplit
-    return cutree_dynamic_tree(dendro, cutHeight, ds, Int(minClusterSize))
+    return cutree_dynamic_tree(dendro, cutHeight, ds, minClusterSize)
 end
 

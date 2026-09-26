@@ -54,7 +54,11 @@ function run()
     for row in manifest_rows()
         nm = row["fixture"]
         kind = row["kind"]
-        mcs = parse(Int, row["minModuleSize"])
+        # Recorded as a plain number, matching R: integral values stay on the
+        # integer path so the pre-existing cases are untouched, and fractional
+        # ones exercise the float gates.
+        mcsv = parse(Float64, row["minModuleSize"])
+        mcs = isinteger(mcsv) ? Int(mcsv) : mcsv
         cutstr = row["cutHeight"]
         cut = cutstr == "NA" ? nothing : parse(Float64, cutstr)
         dsint = parse(Int, row["deepSplit"])

@@ -497,4 +497,362 @@ end
             @info "skipping tie-breaking tests: run generate_fixtures.R first"
         end
     end
+
+    @testset "cutreeDynamicTree / cutreeDynamic vs R" begin
+        # Expected label vectors come from
+        # test/equivalence/generate_treecut_units.R, which calls the R package on
+        # these exact dendrograms. They are inlined so this testset needs no
+        # fixture files.
+        #
+        # The trees are hclust output, not hand-written merge matrices. A
+        # hand-built matrix can look valid and still be silently mis-cut by R's
+        # C-level cutree (returning three groups for k = 1 is the tell), and a
+        # test built on such a tree would assert nonsense on both sides. The
+        # generator gates every tree on cutree(k=1) == rep(1,n) and
+        # cutree(k=n) == seq_len(n) before using it.
+        mkhc(merge, height, order) = HclustResult(merge, height, order, String[],
+                                                  "complete", nothing)
+
+        # A: two tight pairs far apart (complete linkage on a 4x4 matrix).
+        A = mkhc([ -1 -2; -3 -4; 1 2], [1.0, 1.0, 9.0], [1, 2, 3, 4])
+        # C: three tight groups plus stragglers (average linkage, 10 leaves).
+        C = mkhc([ -7 -8; -5 -6; -1 -2; -9 1; -3 3; -4 2; -10 5; 6 7; 4 8],
+                 [0.07567125328, 0.31542362996, 0.40197676626, 0.40811707952,
+                  0.50579415182, 0.67917585534, 8.40450067341, 15.23214879357,
+                  26.28054371734],
+                 [9, 7, 8, 4, 5, 6, 10, 3, 1, 2])
+        # D: the smallest tree that exists, one merge.
+        D = mkhc([ -1 -2], [1.0], [1, 2])
+        # E: a 12-leaf complete-linkage tree on which deepSplit changes the
+        # answer, so the refinement itself is pinned and not just the part both
+        # settings share.
+        E = mkhc([ -3 -12; -9 1; -5 -10; -1 -11; -4 -8; -2 -6; -7 2; 6 7; 3 4;
+                  5 9; 8 10],
+                 [0.2651497922, 0.5171609003, 0.9495154810, 0.9988875977,
+                  1.1001966665, 1.1575155595, 1.2631635222, 2.2950834268,
+                  2.4277432019, 3.4393910876, 3.9195989050],
+                 [2, 6, 7, 9, 3, 12, 4, 8, 5, 10, 1, 11])
+        emax = maximum(E.height)
+
+        @testset "A: two pairs" begin
+            @test cutreeDynamicTree(A; maxTreeHeight=0.5, deepSplit=true,
+                                    minModuleSize=2) == zeros(Int, 4)
+            @test cutreeDynamicTree(A; maxTreeHeight=1.5, deepSplit=true,
+                                    minModuleSize=2) == [1, 1, 2, 2]
+            @test cutreeDynamicTree(A; maxTreeHeight=1.5, deepSplit=false,
+                                    minModuleSize=2) == [1, 1, 2, 2]
+            # Cuts above the tree clamp to 0.99 * 9 = 8.91, still above the
+            # final merge at 9? No: 8.91 < 9, so the pairs are *not* cut
+            # together -- but both pairs are still the static branches.
+            @test cutreeDynamicTree(A; maxTreeHeight=5.0, deepSplit=true,
+                                    minModuleSize=2) == [1, 1, 2, 2]
+            @test cutreeDynamicTree(A; maxTreeHeight=9.5, deepSplit=true,
+                                    minModuleSize=2) == [1, 1, 2, 2]
+            @test cutreeDynamicTree(A; maxTreeHeight=nothing, deepSplit=true,
+                                    minModuleSize=2) == [1, 1, 2, 2]
+            # No branch reaches size 3.
+            for cut in (0.5, 1.5, 5.0, 9.5), ds in (true, false)
+                @test cutreeDynamicTree(A; maxTreeHeight=cut, deepSplit=ds,
+                                        minModuleSize=3) == zeros(Int, 4)
+            end
+        end
+
+        @testset "C: three groups and stragglers" begin
+            @test cutreeDynamicTree(C; maxTreeHeight=0.5, deepSplit=true,
+                                    minModuleSize=2) == [3, 3, 0, 0, 2, 2, 1, 1, 1, 0]
+            @test cutreeDynamicTree(C; maxTreeHeight=0.5, deepSplit=false,
+                                    minModuleSize=2) == [3, 3, 0, 0, 2, 2, 1, 1, 1, 0]
+            @test cutreeDynamicTree(C; maxTreeHeight=1.0, deepSplit=true,
+                                    minModuleSize=2) == [3, 3, 3, 2, 2, 2, 1, 1, 1, 0]
+            for cut in (1.0, 2.0, 4.0, 8.0), ds in (true, false)
+                @test cutreeDynamicTree(C; maxTreeHeight=cut, deepSplit=ds,
+                                        minModuleSize=2) ==
+                      [3, 3, 3, 2, 2, 2, 1, 1, 1, 0]
+                @test cutreeDynamicTree(C; maxTreeHeight=cut, deepSplit=ds,
+                                        minModuleSize=3) ==
+                      [3, 3, 3, 2, 2, 2, 1, 1, 1, 0]
+            end
+            # Above the tree: clamped, giving one big branch plus a triple.
+            for ds in (true, false)
+                @test cutreeDynamicTree(C; maxTreeHeight=100.0, deepSplit=ds,
+                                        minModuleSize=2) ==
+                      [1, 1, 1, 1, 1, 1, 2, 2, 2, 1]
+                @test cutreeDynamicTree(C; maxTreeHeight=nothing, deepSplit=ds,
+                                        minModuleSize=2) ==
+                      [1, 1, 1, 1, 1, 1, 2, 2, 2, 1]
+            end
+            # minModuleSize 3 drops the pair-sized branch.
+            @test cutreeDynamicTree(C; maxTreeHeight=0.5, deepSplit=true,
+                                    minModuleSize=3) == [0, 0, 0, 0, 0, 0, 1, 1, 1, 0]
+        end
+
+        @testset "D: single merge, height clamping" begin
+            # The only merge is at height 1, so a cut above it clamps to
+            # 0.99 * 1 = 0.99, which is *below* it: the pair becomes two
+            # singletons and nothing reaches minModuleSize 2. Looks surprising,
+            # so it is pinned deliberately.
+            @test cutreeDynamicTree(D; maxTreeHeight=0.5, deepSplit=true,
+                                    minModuleSize=2) == [0, 0]
+            @test cutreeDynamicTree(D; maxTreeHeight=1.5, deepSplit=true,
+                                    minModuleSize=2) == [0, 0]
+            @test cutreeDynamicTree(D; maxTreeHeight=1.5, deepSplit=false,
+                                    minModuleSize=2) == [0, 0]
+            @test cutreeDynamicTree(D; maxTreeHeight=nothing, deepSplit=true,
+                                    minModuleSize=2) == [0, 0]
+        end
+
+        @testset "E: deep split refines further" begin
+            # At the top of the tree the single pass finds 5 branches; deep
+            # splitting re-splits one of them, so the shallow and deep answers
+            # differ in exactly two leaves' module number.
+            @test cutreeDynamicTree(E; maxTreeHeight=emax, deepSplit=false,
+                                    minModuleSize=2) ==
+                  [2, 1, 1, 2, 2, 1, 1, 2, 1, 2, 2, 1]
+            @test cutreeDynamicTree(E; maxTreeHeight=emax, deepSplit=true,
+                                    minModuleSize=2) ==
+                  [3, 1, 1, 2, 2, 1, 1, 2, 1, 2, 3, 1]
+            @test cutreeDynamicTree(E; maxTreeHeight=1.5 * emax, deepSplit=true,
+                                    minModuleSize=2) ==
+                  [3, 1, 1, 2, 2, 1, 1, 2, 1, 2, 3, 1]
+            @test cutreeDynamicTree(E; maxTreeHeight=0.5 * emax, deepSplit=true,
+                                    minModuleSize=2) ==
+                  [5, 2, 1, 3, 4, 2, 1, 3, 1, 4, 5, 1]
+            @test cutreeDynamicTree(E; maxTreeHeight=0.25 * emax, deepSplit=true,
+                                    minModuleSize=2) ==
+                  [0, 0, 1, 0, 2, 0, 0, 0, 1, 2, 0, 1]
+            # With minModuleSize 3 the deep pass relabels rather than adds.
+            @test cutreeDynamicTree(E; maxTreeHeight=emax, deepSplit=false,
+                                    minModuleSize=3) ==
+                  [2, 1, 1, 2, 2, 1, 1, 2, 1, 2, 2, 1]
+            @test cutreeDynamicTree(E; maxTreeHeight=emax, deepSplit=true,
+                                    minModuleSize=3) ==
+                  [0, 1, 1, 2, 2, 1, 1, 2, 1, 2, 0, 1]
+            @test cutreeDynamicTree(E; maxTreeHeight=0.75 * emax, deepSplit=true,
+                                    minModuleSize=3) ==
+                  [2, 1, 1, 0, 2, 1, 1, 0, 1, 2, 2, 1]
+        end
+
+        @testset "degenerate inputs" begin
+            one = HclustResult(Matrix{Int}(undef, 0, 2), Float64[], [1], String[],
+                               "complete", nothing)
+            @test_throws ArgumentError cutreeDynamicTree(one; maxTreeHeight=5.0,
+                                                         deepSplit=true, minModuleSize=2)
+            @test_throws ArgumentError cutreeDynamicTree(A; maxTreeHeight=2.5,
+                                                         deepSplit=true, minModuleSize=0)
+        end
+
+        @testset "deepSplit = 0 means false, as in R" begin
+            # R tests `deepSplit == FALSE` and `0 == FALSE` is TRUE there, so a
+            # numeric zero switches deep splitting off just as FALSE does.
+            for (cut, mcs) in ((1.5, 2), (0.5, 2), (1.5, 3)), hc in (A, C, E)
+                @test cutreeDynamicTree(hc; maxTreeHeight=cut, deepSplit=0,
+                                        minModuleSize=mcs) ==
+                      cutreeDynamicTree(hc; maxTreeHeight=cut, deepSplit=false,
+                                        minModuleSize=mcs)
+                @test cutreeDynamicTree(hc; maxTreeHeight=cut, deepSplit=4,
+                                        minModuleSize=mcs) ==
+                      cutreeDynamicTree(hc; maxTreeHeight=cut, deepSplit=true,
+                                        minModuleSize=mcs)
+            end
+        end
+
+        @testset "cutreeDynamic dispatcher" begin
+            @test cutreeDynamic(A; cutHeight=1.5, minClusterSize=2,
+                                method="tree") == [1, 1, 2, 2]
+            @test cutreeDynamic(A; cutHeight=1.5, minClusterSize=2, method="tree",
+                                deepSplit=true) == [1, 1, 2, 2]
+            @test cutreeDynamic(A; cutHeight=nothing, minClusterSize=2,
+                                method="tree") == [1, 1, 2, 2]
+            # charmatch: unique abbreviations of the method names.
+            @test cutreeDynamic(A; cutHeight=1.5, minClusterSize=2,
+                                method="t") == [1, 1, 2, 2]
+            @test (@test_logs (:warn,) cutreeDynamic(A; cutHeight=1.5,
+                                                     minClusterSize=2,
+                                                     method="hy")) == [1, 1, 2, 2]
+            # Ambiguous or unknown abbreviations are errors, as in R.
+            @test_throws ArgumentError cutreeDynamic(A; method="")
+            @test_throws ArgumentError cutreeDynamic(A; method="zzz")
+            # hybrid without distM warns and falls back to tree; WGCNA's callers
+            # depend on that fallback rather than on an error.
+            @test (@test_logs (:warn,) cutreeDynamic(A; cutHeight=1.5,
+                                                     minClusterSize=2,
+                                                     method="hybrid")) == [1, 1, 2, 2]
+            # hybrid with a distance matrix now runs for real, and the two
+            # matrices below are the ones R was asked about, so the expectations
+            # are R's rather than a guess. A zero matrix has zero core scatter,
+            # which passes the compactness test, so both pairs survive as
+            # modules; a large off-diagonal distance fails it and nothing does.
+            @test cutreeDynamic(A; cutHeight=1.5, minClusterSize=2,
+                                method="hybrid",
+                                distM=zeros(4, 4)) == [1, 1, 2, 2]
+            @test cutreeDynamic(A; cutHeight=1.5, minClusterSize=2,
+                                method="hybrid",
+                                distM=Float64[0 5 5 5; 5 0 5 5; 5 5 0 5;
+                                                 5 5 5 0]) ==
+                  zeros(Int, 4)
+            # A distM of the wrong shape is R's "incorrect dimensions" error.
+            @test_throws ArgumentError cutreeDynamic(A; cutHeight=1.5,
+                                                     minClusterSize=2,
+                                                     method="hybrid",
+                                                     distM=ones(3, 3))
+        end
+
+        @testset "label vectors are well formed" begin
+            for hc in (A, C, D, E), cut in (0.25, 0.5, 1.0), mcs in (2, 3),
+                ds in (true, false)
+                lbl = cutreeDynamicTree(hc; maxTreeHeight=cut * maximum(hc.height),
+                                        deepSplit=ds, minModuleSize=mcs)
+                @test length(lbl) == length(hc.order)
+                @test all(>=(0), lbl)
+                used = sort(unique(lbl))
+                # Module numbers are consecutive with no gaps. 0 marks a leaf
+                # in no module, so it is present only when something is
+                # unassigned; otherwise the labels run 1:k.
+                @test used == collect(0:(length(used) - 1)) ||
+                      used == collect(1:length(used))
+            end
+        end
+    
+    @testset "R oracle equivalence (cutreeDynamicTree / cutreeDynamic)" begin
+        # The 792-case corpus in test/equivalence/ref, generated by R's
+        # dynamicTreeCut by test/equivalence/generate_treecut.R. The manifest
+        # records the exact cut height R used, so the comparison never has to
+        # re-derive it or depend on float formatting agreeing between R and
+        # Julia.
+        #
+        #   kind "tree" -> cutreeDynamicTree directly
+        #   kind "disp" -> cutreeDynamic(method = "tree") through the
+        #                  dispatcher, whose own deepSplit default is FALSE
+        REFD = joinpath(EQDIR, "ref")
+        unq(s) = replace(s, '"' => "")
+        rawcols(f) = readdlm(joinpath(REFD, f * ".csv"), ',', Any; header=true)[1]
+        vec1(f) = vec(rawcols(f))
+        nmod(v) = length(setdiff(Set(v), 0))
+
+        TREECUT_TREES = Dict{String,HclustResult}()
+        tctree(nm) = get!(TREECUT_TREES, nm) do
+            HclustResult(Int.(Matrix(rawcols("$(nm)_merge"))),
+                         Float64.(vec1("$(nm)_height")),
+                         Int.(vec1("$(nm)_order")), String[], "average", nothing)
+        end
+
+        mbody, mfh = readdlm(joinpath(REFD, "treecut_manifest.csv"), ',', String;
+                             header=true)
+        mhdr = [unq(String(x)) for x in vec(mfh)]
+        rows = [Dict{String,String}(mhdr[j] => unq(String(mbody[i, j]))
+                                   for j in eachindex(mhdr))
+                for i in axes(mbody, 1)]
+
+        npass = Dict{String,Int}("tree" => 0, "disp" => 0)
+        groups_with_module = Set{String}()
+        multi = Set{String}()
+
+        for row in rows
+            nm, kind = row["fixture"], row["kind"]
+            mcs = parse(Int, row["minModuleSize"])
+            cutstr = row["cutHeight"]
+            cut = cutstr == "NA" ? nothing : parse(Float64, cutstr)
+            dsint = parse(Int, row["deepSplit"])
+            dslogical = parse(Int, row["deepSplitIsLogical"]) == 1
+            file = row["file"]
+
+            hc = tctree(nm)
+            got = if kind == "tree"
+                ds = dslogical ? (dsint == 1) : dsint
+                WGCNA.cutree_dynamic_tree(hc, cut, ds, mcs)
+            else
+                WGCNA.cutreeDynamic(hc; cutHeight=cut, minClusterSize=mcs,
+                                    method="tree")
+            end
+            want = Int.(vec1(replace(file, ".csv" => "")))
+
+            @testset "$file" begin
+                @test size(got) == size(want)
+                @test got == want
+            end
+            got == want && (npass[kind] += 1)
+            nmod(want) > 0 && push!(groups_with_module,
+                                     string(nm, "/", kind, "/mcs", mcs))
+            nmod(want) > 1 && push!(multi, string(nm, "/", kind))
+        end
+
+        @info "checked $(npass["tree"] + npass["disp"]) dynamicTreeCut oracle cases"
+
+        # Guard the corpus itself. Without these floors a regeneration that
+        # silently produced all-zero labels would still pass every equality
+        # test while exercising none of the algorithm, and a future edit that
+        # shrank the corpus would go unnoticed.
+        @test npass["tree"] == 648
+        @test npass["disp"] == 144
+        @test length(groups_with_module) >= 30
+        @test length(multi) >= 10
+    end
+    end
+
+    @testset "R oracle equivalence (cutreeHybrid)" begin
+        REFD = joinpath(EQDIR, "ref")
+        rawcols(f) = readdlm(joinpath(REFD, f * ".csv"), ',', Any; header=true)[1]
+        vec1(f) = vec(rawcols(f))
+        mat2(f) = Int.(Matrix(rawcols(f)))
+        dmat(f) = Float64.(Matrix(rawcols(f)))
+        nmod(v) = length(setdiff(Set(v), 0))
+
+        HTREES = Dict{String,HclustResult}()
+        HDIST  = Dict{String,Matrix{Float64}}()
+        htree(nm) = get!(HTREES, nm) do
+            HclustResult(mat2("$(nm)_merge"), Float64.(vec1("$(nm)_height")),
+                         Int.(vec1("$(nm)_order")), String[], "average", nothing)
+        end
+        hdist(nm) = get!(HDIST, nm) do
+            dmat("$(nm)_dist")
+        end
+
+        mbody, mfh = readdlm(joinpath(REFD, "hybrid_manifest.csv"), ',', String;
+                             header=true)
+        hdr = [replace(String(x), '"' => "") for x in vec(mfh)]
+        rows = [Dict(hdr[j] => replace(String(mbody[i, j]), '"' => "")
+                    for j in eachindex(hdr)) for i in axes(mbody, 1)]
+
+        npass, nfail = 0, 0
+        nmodc = Dict{Int,Int}()
+        for row in rows
+            fx = row["fixture"]
+            mcs = parse(Int, row["minModuleSize"])
+            auto = parse(Int, row["cutHeightAuto"]) == 1
+            cut = auto ? nothing : parse(Float64, row["cutHeight"])
+            dsint = parse(Int, row["deepSplit"])
+            dslogical = parse(Int, row["deepSplitIsLogical"]) == 1
+            ds = dslogical ? (dsint == 1) : dsint
+            pam = parse(Int, row["pamStage"]) == 1
+            med = parse(Int, row["useMedoids"]) == 1
+            prd = parse(Int, row["pamRespectsDendro"]) == 1
+            rsc = parse(Int, row["respectSmallClusters"]) == 1
+            optf(f) = row[f] == "NA" ? nothing : parse(Float64, row[f])
+            file = row["file"]
+
+            hc = htree(fx); D = hdist(fx)
+            got = WGCNA.cutree_hybrid(hc, D; cutHeight=cut, minClusterSize=mcs,
+                                     deepSplit=ds, pamStage=pam, useMedoids=med,
+                                     pamRespectsDendro=prd, respectSmallClusters=rsc,
+                                     maxCoreScatter=optf("maxCoreScatter"),
+                                     minGap=optf("minGap")).labels
+            want = Int.(vec1(replace(file, ".csv" => "")))
+
+            @testset "$file" begin
+                @test size(got) == size(want)
+                @test got == want
+            end
+            if got == want
+                npass += 1
+            else
+                nfail += 1
+            end
+            k = nmod(want); nmodc[k] = get(nmodc, k, 0) + 1
+        end
+        @info "checked $(npass + nfail) hybrid oracle cases"
+        @test npass + nfail == 810
+        multi = sum(v for (k,v) in nmodc if k > 1)
+        @test multi >= 300
+        @test nfail == 0
+    end
 end

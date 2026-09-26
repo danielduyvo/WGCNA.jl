@@ -25,6 +25,7 @@ export cor, bicor
 export adjacency, TOMsimilarity, TOMdist
 export dist
 export hclust, cutree, HclustResult
+export cutreeDynamic, cutreeDynamicTree, cutree_hybrid
 
 import LinearAlgebra: mul!, BlasInt
 import Statistics: mean
@@ -36,5 +37,6 @@ include("correlation.jl")
 include("network.jl")
 include("distances.jl")
 include("hclust.jl")
+include("treecut.jl")
 
 end # module WGCNA

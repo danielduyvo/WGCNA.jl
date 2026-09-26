@@ -4,3 +4,9 @@ docs/build/
 *.jl.cov
 *.jl.*.cov
 *.jl.mem
+
+# Benchmark matrices for the cutreeDynamic sweep. The R benchmark writes them
+# and the Julia one reads them back so the two timings use identical data, but
+# they are seeded random draws that regenerate on demand and the sweep is ~28 MB,
+# so they are not worth carrying in the repository.
+test/benchmark/data/bench_treecut_*.csv

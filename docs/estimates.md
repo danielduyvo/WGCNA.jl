@@ -148,6 +148,82 @@ rarely contain exact ties -- weighted correlations and squared distances are
 generic reals -- so the common path is unaffected; but for discrete or rounded
 input the cluster assignment can legitimately differ from R's.
 
+## M4: `cutreeDynamicTree` / `cutreeDynamic(method = "hybrid")`
+
+### Complexity
+
+The two methods are not variants of one algorithm, and the difference is the
+whole reason both are ported.
+
+`cutreeDynamicTree` is a filter over the dendrogram. It cuts once to find the
+branches below the given height, drops branches smaller than `minModuleSize`,
+and -- if `deepSplit` is on -- recurses into branches larger than
+`2 * refMerge`. Each level costs O(p) because it is one pass over the merge
+table, and deep splitting at `refMerge = 0.05 n` bounds the depth at O(log p), so
+the whole thing is O(p) shallow and O(p log p) with refinement.
+
+`cutreeHybrid` cannot work branch-by-branch. It has to decide, for *every* pair
+of branches the dendrogram merges, whether the union is a module, and that
+decision depends on the object's distances -- so it cannot be deferred until
+after the cut. Concretely:
+
+- every merge either creates a new branch or reuses an existing one, and there
+  are p-1 merges, so at most 2p-1 branches exist at once;
+- scoring a candidate union means the mean, over the core members, of the mean
+  distance to the rest of the union -- O(|union|) work;
+- so the scoring alone is O(p^2), and it dominates;
+- the PAM stage adds O(p * k) per core member for the nearest-cluster lookup
+  plus the medoid refinement, i.e. another O(p^2) term.
+
+The result is O(p^2) time, and O(p^2) worst-case memory because each composite
+branch retains its member list. This is why the hybrid method is the one to watch
+for large block sizes, and why `blockwiseModules` exists.
+
+### Measured
+
+`test/benchmark/bench_treecut.R` and `test/benchmark/bench_treecut.jl`, on the
+same data (the R script writes the matrix; the Julia script reads it back), 200
+variables, average linkage, `minModuleSize = 5`, `deepSplit = TRUE`, and a cut
+height derived from the tree so every size does comparable work:
+
+| np | R tree | Julia tree | R hybrid | Julia hybrid | tree speedup | hybrid speedup |
+|---|---|---|---|---|---|---|
+| 200 | 0.005 | 0.000 | 0.010 | 0.009 | -- | 1.1x |
+| 400 | 0.006 | 0.001 | 0.021 | 0.001 | 6x | 21x |
+| 800 | 0.018 | 0.001 | 0.046 | 0.003 | 18x | 15x |
+| 1600 | 0.051 | 0.003 | 0.113 | 0.009 | 17x | 13x |
+| 3200 | 0.099 | 0.005 | 0.287 | 0.046 | 20x | 6.2x |
+
+Times are seconds. The two smallest Julia tree entries are at or below the
+timer's resolution, so their speedup ratios should not be read as meaningful.
+
+The scaling is the point, and it matches the analysis. Julia hybrid goes
+0.001 -> 0.003 -> 0.009 -> 0.046 as np doubles, i.e. growing faster than linear
+and heading for the predicted quadratic; R hybrid does the same thing about five
+times slower. Julia tree stays roughly flat-to-linear over the same range
+(0.001 -> 0.005 for a 16x increase) and is ~20x R at the top end, which is what
+one expects from R's repeated C-level `cutree` calls versus a single pass.
+
+### Exactness
+
+Both methods are verified against `dynamicTreeCut` 1.63.1 itself, not against a
+transcription of it:
+
+- 792 tree cases (`generate_treecut.R` / `compare_treecut.jl`), 648 direct and
+  144 through the `cutreeDynamic` dispatcher, across four dendrograms, both
+  `minModuleSize` values, shallow and deep, and cuts above, at and below the
+  tree;
+- 810 hybrid cases (`generate_hybrid.R` / `compare_hybrid.jl`) over five
+  fixtures, covering auto and explicit cut heights, `minModuleSize` 4 and 10,
+  `deepSplit` in every rung 0-4 plus both logicals, centroid and medoid PAM,
+  `pamRespectsDendro` both ways, `respectSmallClusters` both ways, and explicit
+  `maxCoreScatter`/`minGap` overrides.
+
+Module counts, partition membership *and* module numbering match exactly, so the
+stable-sort tie rules are pinned too, not just the grouping. Both corpora run
+inside `test/runtests.jl` with coverage floors, so a regeneration that silently
+degraded to all-zero labels would fail rather than pass quietly.
+
 ## Scaling notes for later milestones (estimates, not yet measured)
 
 | Operation | Complexity | Note |
@@ -158,7 +234,8 @@ input the cluster assignment can legitimately differ from R's.
 | `hclust` (5 of 8 methods) | ~~O(p^3)~~ -> **O(p^2) measured** | **measured M3**; within 2-3x of R |
 | `hclust` (single/centroid/median) | O(p^3) as built | **measured M3**; affected set degenerates, see note above |
 | `cutree` | O(p) | **measured M3**; negligible next to `hclust` |
-| `cutreeHybrid` | O(p log p) + PAM O(p^2) | |
+| ~~`cutreeDynamicTree`~~ | ~~O(p)~~ -> **O(p log p) deep** | **measured M4**; ~20x R, linear in practice |
+| ~~`cutreeHybrid`~~ | ~~O(p log p) + PAM O(p^2)~~ -> **O(p^2)** | **measured M4**; ~6x R, quadratic |
 | `blockwiseModules` | blocks keep peak memory O(block^2) | |
 | `modulePreservation` | O(nPerm * p^2 * n) | the real cost driver |
 

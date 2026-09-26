@@ -417,7 +417,14 @@ end
 function _cut_labels(merge::AbstractMatrix{Int}, n::Int, k::Int)
     ncut = n - k                      # merges 1..ncut define the k groups
     nnodes = 2n - 1
-    child(c) = c < 0 ? -c : n + c    # R's signed merge entry -> node index
+    # R's signed merge entry -> node index. Take care with the positive codes:
+    # R numbers a non-singleton cluster 1..n-1, *reusing* the leaf numbering
+    # space, so internal node c (the c-th merge) sits at index n+c. They are not
+    # n+1..2n-1. A merge matrix carrying codes above n-1 is malformed, and R's
+    # C-level cutree then indexes out of its own node array and returns a
+    # plausible-looking wrong answer rather than erroring, so fixtures are gated
+    # on cutree(k=1) == rep(1, n) before being trusted.
+    child(c) = c < 0 ? -c : n + c
 
     # A node survives as a group root only if no merge within 1..ncut consumed
     # it. The roots are therefore the untouched leaves *and* the internal nodes

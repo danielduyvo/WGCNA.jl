@@ -213,13 +213,13 @@ transcription of it:
   144 through the `cutreeDynamic` dispatcher, across six dendrograms,
   `minModuleSize` 10/20/30 plus fractional values, shallow and deep, and cuts
   above, at and below the tree;
-- 995 hybrid cases (`generate_hybrid.R` / `compare_hybrid.jl`) over five
+- 1035 hybrid cases (`generate_hybrid.R` / `compare_hybrid.jl`) over five
   fixtures, covering auto and explicit cut heights, `minModuleSize` 4, 10, 25
   plus fractional values, `deepSplit` in every rung 0-4 plus both logicals plus
   fractional rungs, centroid and medoid PAM, `pamRespectsDendro` both ways,
   `respectSmallClusters` both ways, `maxPamDist` overrides, explicit
   `maxCoreScatter`/`minGap` overrides, and external branch-split criteria with
-  and without the distance matrix.
+  and without the distance matrix, both singly and as ordered pairs.
 
 Both `minClusterSize` and `deepSplit` are `Real` rather than `Integer` in R, and
 both are used as plain numbers: the size gate is `branch.size < minClusterSize`,
@@ -235,8 +235,25 @@ declares that it wants distances, and `branch1`/`branch2` for the larger and
 smaller branch. A positional port satisfies none of that, so the corpora rebuild
 two criteria by name -- one that reads `dissimMat` and one that deliberately
 does not, so that withholding the matrix is itself pinned. The family is built
-to bite: forcing every criterion to refuse fails 21 of the 995 cases, and
-swapping `branch1` with `branch2` fails 15.
+to bite: forcing every criterion to refuse fails 21 of the 995 single-criterion
+cases, and swapping `branch1` with `branch2` fails 15.
+
+More than one criterion is a separate problem from one criterion, because R
+walks them in order and stops at the first that asks to merge, and because
+`externalSplitOptions` and `externalSplitFncNeedsDistance` are indexed *per
+criterion* rather than shared. The 40 paired cases are built around that: two
+criteria in each order, at a threshold that sits between the nearest-pair
+distance (~2.9-3.9 on these fixtures) and the combined branch size (>= 8), so
+one criterion merges and the other refuses. The order is therefore observable
+in the labels, not merely in a call trace: reversing the two criteria fails 20
+of the 40, and forcing every criterion to merge fails 10. `runtests.jl` adds the
+part a labelling cannot show, tracing the criteria so that a declining first
+criterion is pinned as always being followed by the second, and a merging first
+criterion as never reaching it at all.
+
+`maxDistToLabel` survives in R 1.63.1 only as a deprecated alias, and the
+assignment is unconditional, so the old spelling overwrites `maxPamDist` when
+both are given. Julia reproduces that rather than merging the two.
 
 Three deliberate divergences from R, all in the direction of reporting a problem
 clearly instead of dying obscurely later:
@@ -254,6 +271,15 @@ clearly instead of dying obscurely later:
   `cuts.bool` can only fire where `heidiff` strictly decreases. For a valid
   `hclust` table the heights are non-decreasing, so `heidiff` is too and that
   line is unreachable. Julia implements the same rule rather than the R crash.
+
+`distM` is validated for shape and not for values, which is what R does: a stray
+`NA` or negative entry is used as-is and only matters if it reaches a core
+scatter. Julia's one deliberate addition is an explicit check there, because
+`NaN > x` is quietly `false` in Julia and R's `if` rejects `NA` outright, so
+without it an all-`NA` matrix returns an all-zero labelling instead of failing
+-- a wrong answer wearing a plausible shape. The check is deliberately narrow: a
+lone `NA` away from any core, and a single `Inf` or `-Inf`, both still label
+normally, exactly as in R, because those are compared rather than branched on.
 
 Module counts, partition membership *and* module numbering match exactly, so the
 stable-sort tie rules are pinned too, not just the grouping. Both corpora run

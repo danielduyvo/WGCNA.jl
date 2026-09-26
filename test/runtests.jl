@@ -779,6 +779,125 @@ end
                                                      method="hybrid", distM=Dx,
                                                      verbose=0,
                                                      externalBranchSplitFnc=(nod,))
+
+            # Two criteria: R walks them in order and stops at the first that says
+            # merge, so the second is never reached. The oracle pins the resulting
+            # labels; what only a call trace can pin is the short-circuit itself.
+            two = (base..., externalSplitOptions=(NamedTuple(), NamedTuple()),
+                   minExternalSplit=(0.05, 0.05))
+            tr = String[]
+            refusing(; branch1, branch2, tree, dissimMat) = (push!(tr, "r"); 1.0e6)
+            merging(; branch1, branch2, tree, dissimMat) = (push!(tr, "m"); -1.0e6)
+            # First criterion declines, so the second is reached every time: the
+            # trace alternates, and a declining pass is always followed by one.
+            empty!(tr)
+            cutreeDynamic(hcx; two..., externalBranchSplitFnc=(refusing, merging),
+                          externalSplitFncNeedsDistance=(true, true))
+            @test !isempty(tr)
+            @test first(tr) == "r"
+            @test all(==("r"), tr[1:2:end]) && all(==("m"), tr[2:2:end])
+            # First criterion merges, so the second is never reached at all: half
+            # as many calls, and nothing but the first criterion in the trace.
+            empty!(tr)
+            cutreeDynamic(hcx; two..., externalBranchSplitFnc=(merging, refusing),
+                          externalSplitFncNeedsDistance=(true, true))
+            @test !isempty(tr) && all(==("m"), tr)
+            # Per-criterion dissimMat: the second criterion takes no matrix, so it
+            # must not be given one that it never asked for.
+            empty!(tr)
+            cutreeDynamic(hcx; two..., externalBranchSplitFnc=(refusing, nod),
+                          externalSplitFncNeedsDistance=(true, false))
+            @test !isempty(tr) && all(==("r"), tr)
+
+            # R indexes externalSplitOptions per criterion while grafting on the
+            # tree, so a short list is a subscript-out-of-bounds in R. Julia says
+            # which argument is short instead.
+            @test_throws ArgumentError cutreeDynamic(hcx; cutHeight=base.cutHeight,
+                minClusterSize=4, method="hybrid", distM=Dx, verbose=0,
+                externalBranchSplitFnc=(refusing, refusing),
+                minExternalSplit=(0.05, 0.05),
+                externalSplitFncNeedsDistance=(true, true))
+            @test_throws ArgumentError cutreeDynamic(hcx; cutHeight=base.cutHeight,
+                minClusterSize=4, method="hybrid", distM=Dx, verbose=0,
+                externalBranchSplitFnc=(refusing, refusing),
+                minExternalSplit=(0.05,),
+                externalSplitFncNeedsDistance=(true, true))
+        end
+
+        @testset "maxDistToLabel is a deprecated maxPamDist" begin
+            # R keeps the old spelling as an alias whose assignment is
+            # unconditional, so it overwrites maxPamDist rather than being
+            # merged with it. All that is pinned here is that forwarding; the
+            # labelling power of maxPamDist itself is the oracle corpus's job.
+            rawx(f) = readdlm(joinpath(EQDIR, "ref", f * ".csv"), ',', Any; header=true)[1]
+            hcx = HclustResult(Int.(Matrix(rawx("hy_lumpy_merge"))),
+                               Float64.(vec(rawx("hy_lumpy_height"))),
+                               Int.(vec(rawx("hy_lumpy_order"))), String[],
+                               "average", nothing)
+            Dx = permutedims(Float64.(Matrix(rawx("hy_lumpy_dist"))))
+            call(kw) = cutreeDynamic(hcx; cutHeight=0.25 * maximum(hcx.height),
+                                     minClusterSize=4, method="hybrid", distM=Dx,
+                                     verbose=0, kw...)
+            # This cut and cap genuinely disagree, so a mixed call is observable.
+            @test length(unique(call((maxPamDist=Inf,)))) == 3
+            @test length(unique(call((maxPamDist=0.0,)))) == 4
+            for cap in (0.0, 1.0, 5.0, 20.0, Inf)
+                @test call((maxDistToLabel=cap,)) == call((maxPamDist=cap,))
+            end
+            # The deprecated name wins when both are given, in either order.
+            @test call((maxDistToLabel=0.0, maxPamDist=Inf,)) ==
+                  call((maxPamDist=0.0,))
+            @test call((maxDistToLabel=Inf, maxPamDist=0.0,)) ==
+                  call((maxPamDist=Inf,))
+            # It is a warning, not a hard error, and it reaches the tree method too
+            # (where R ignores the value).
+            @test_logs (:warn, r"maxDistToLabel is deprecated"m) call((maxDistToLabel=1.0,))
+            @test cutreeDynamic(hcx; cutHeight=0.25 * maximum(hcx.height),
+                                minClusterSize=4, method="tree", verbose=0,
+                                maxDistToLabel=1.0) isa Vector{Int}
+        end
+
+        @testset "malformed distM" begin
+            # Wrong shape is R's "distM has incorrect dimensions."
+            h4 = HclustResult([1 2; 1 3; 1 4], [1.0, 2.0, 3.0], [1, 2, 3, 4],
+                              String[], "average", nothing)
+            for bad in (ones(3, 3), ones(2, 3), ones(1, 4), zeros(5, 4))
+                @test_throws ArgumentError cutreeDynamic(h4; cutHeight=1.5,
+                    minClusterSize=2, method="hybrid", distM=bad, verbose=0)
+            end
+
+            # R does not validate the values of distM: a stray NA or a negative
+            # entry is used as-is and only fails if it actually reaches a core
+            # scatter. R's own example, one NA in hy_lumpy's matrix, still labels
+            # normally, so a blanket "no NaN" check would be wrong here.
+            rawx(f) = readdlm(joinpath(EQDIR, "ref", f * ".csv"), ',', Any; header=true)[1]
+            hcx = HclustResult(Int.(Matrix(rawx("hy_lumpy_merge"))),
+                               Float64.(vec(rawx("hy_lumpy_height"))),
+                               Int.(vec(rawx("hy_lumpy_order"))), String[],
+                               "average", nothing)
+            Dx = permutedims(Float64.(Matrix(rawx("hy_lumpy_dist"))))
+            gates = (minClusterSize=4, method="hybrid", verbose=0,
+                     maxAbsCoreScatter=1e6, minAbsGap=-1e6,
+                     minAbsSplitHeight=-1e6)
+            naive(m) = cutreeDynamic(hcx; cutHeight=0.30 * maximum(hcx.height),
+                                     distM=m, gates...)
+            @test naive(Dx) isa Vector{Int}                    # baseline
+            Dna = copy(Dx); Dna[3, 7] = NaN
+            @test naive(Dna) == naive(Dx)                      # R: unchanged
+            Dneg = copy(Dx); Dneg[3, 7] = -1.0
+            @test naive(Dneg) isa Vector{Int}                  # R: unchanged
+            # An all-NA matrix does reach a core scatter, and R then dies with
+            # "missing value where TRUE/FALSE needed". Julia's `NaN > x` is
+            # quietly false instead, so unguarded that input returned an all-zero
+            # labelling -- a wrong answer wearing a plausible shape.
+            @test_throws ArgumentError naive(fill(NaN, size(Dx)))
+            # A single Inf or -Inf is not the same thing, though: it makes the
+            # core scatter infinite rather than missing, R compares it happily,
+            # and the labelling is unchanged. Only a missing core scatter fails.
+            for v in (Inf, -Inf)
+                Dinf = copy(Dx); Dinf[3, 7] = v
+                @test naive(Dinf) == naive(Dx)
+            end
         end
 
         @testset "label vectors are well formed" begin
@@ -935,7 +1054,20 @@ end
             # neutral, so a replay omitting it would merge differently.
             mash_opt = optf("minAbsSplitHeight")
             extfn = row["extFnc"]
-            extargs = if extfn == ""
+            extspec = row["extSpec"]
+            extargs = if extspec != ""
+                # `name:threshold|name:threshold`; R walks the criteria in order
+                # and stops at the first that says merge.
+                parts = split(extspec, '|')
+                fns = [first(split(p, ':')) for p in parts]
+                thrs = [parse(Float64, last(split(p, ':'))) for p in parts]
+                (externalBranchSplitFnc=Tuple(EXT_FNC[f] for f in fns),
+                 minExternalSplit=Tuple(thrs),
+                 externalSplitFncNeedsDistance=Tuple(f == "nearest" for f in fns),
+                 externalSplitOptions=NTuple{length(fns),NamedTuple}(
+                     ntuple(_ -> NamedTuple(), length(fns))),
+                 assumeSimpleExternalSpecification=false)
+            elseif extfn == ""
                 ()
             else
                 emin = parse(Float64, row["extMin"])
@@ -968,7 +1100,7 @@ end
             k = nmod(want); nmodc[k] = get(nmodc, k, 0) + 1
         end
         @info "checked $(npass + nfail) hybrid oracle cases"
-        @test npass + nfail == 995
+        @test npass + nfail == 1035
         multi = sum(v for (k,v) in nmodc if k > 1)
         @test multi >= 300
         @test nfail == 0

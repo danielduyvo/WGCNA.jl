@@ -100,7 +100,22 @@ function run()
         # of neutral, so a replay that omitted it would merge differently.
         mash_opt = opt("minAbsSplitHeight")
         extfn = row["extFnc"]
-        extargs = if extfn == ""
+        extspec = row["extSpec"]
+        extargs = if extspec != ""
+            # More than one criterion, encoded as `name:threshold|name:threshold`.
+            # R walks them in order and stops at the first that says merge, so the
+            # order and the per-criterion `dissimMat` flag are both part of what
+            # is being pinned here.
+            parts = split(extspec, '|')
+            fns = [first(split(p, ':')) for p in parts]
+            thrs = [parse(Float64, last(split(p, ':'))) for p in parts]
+            all(f -> haskey(EXT_FNC, f), fns) || error("unknown fn in $extspec")
+            (externalBranchSplitFnc=Tuple(EXT_FNC[f] for f in fns),
+             minExternalSplit=Tuple(thrs),
+             externalSplitFncNeedsDistance=Tuple(f == "nearest" for f in fns),
+             externalSplitOptions=NTuple{length(fns),NamedTuple}(ntuple(_ -> NamedTuple(), length(fns))),
+             assumeSimpleExternalSpecification=false)
+        elseif extfn == ""
             ()
         else
             haskey(EXT_FNC, extfn) || error("unknown extFnc $extfn")
@@ -163,7 +178,7 @@ function run()
     # would pass every equality test while testing nothing. The exact count is
     # pinned so a sweep that silently stops generating cases is noticed; bump it
     # together with the sweeps in generate_hybrid.R.
-    ncases = 995
+    ncases = 1035
     (npass + nfail == ncases) ||
         error("expected $ncases cases, manifest has $(npass + nfail)")
     (multi >= 300) || error("corpus is too degenerate: only $multi multi-module cases")

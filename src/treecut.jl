@@ -609,6 +609,20 @@ function cutree_hybrid(dendro::HclustResult, distM::AbstractMatrix{<:Real};
     if nextext > 0 && length(nexts) < 1
         throw(ArgumentError("'minExternalBranchSplit' must be given."))
     end
+    # R indexes `externalSplitOptions[[es]]` while grafting on `tree` and
+    # `dissimMat`, so a list shorter than the criteria is a subscript-out-of-bounds
+    # deep inside the setup rather than anything the caller can act on. Check the
+    # two lengths up front, where the message can name the argument.
+    nextext > 0 && length(nexts) < nextext && throw(ArgumentError(
+        "'minExternalSplit' has $(length(nexts)) entries for $nextext " *
+        "external split criteria."))
+    nextopts = collect(externalSplitOptions)
+    if nextext > 0 && !(assumeSimpleExternalSpecification && nextext == 1) &&
+       length(nextopts) < nextext
+        throw(ArgumentError(
+            "'externalSplitOptions' has $(length(nextopts)) entries for " *
+            "$nextext external split criteria."))
+    end
     extopts = if assumeSimpleExternalSpecification && nextext == 1
         Any[externalSplitOptions]
     else
@@ -723,6 +737,17 @@ function cutree_hybrid(dendro::HclustResult, distM::AbstractMatrix{<:Real};
                 _core_scatter_of(Dd, branches[small].singletons, mcs) : 0.0
             LgAveDist = branches[large].isBasic ?
                 _core_scatter_of(Dd, branches[large].singletons, mcs) : 0.0
+            # A non-finite distance makes the core scatter NaN, and R then rejects
+            # the comparison outright ("missing value where TRUE/FALSE needed"),
+            # which is how an all-NaN distM fails. Julia's `NaN > x` is quietly
+            # false instead, so without this the same input would silently return
+            # an all-zero labelling. Note this only fires when the scatter is
+            # actually consulted: a stray NaN that never reaches a core is fine in
+            # R too, and stays fine here.
+            (isnan(SmAveDist) || isnan(LgAveDist)) && throw(ArgumentError(
+                "distM produced a non-finite core scatter; R fails this input " *
+                "with \"missing value where TRUE/FALSE needed\". Check distM for " *
+                "missing or infinite entries."))
 
             smaller_scores = (branches[small].isBasic, branches[small].size < mcs,
                               SmAveDist > macs, h - SmAveDist < mag, h < mash)
@@ -1068,6 +1093,10 @@ these are different scales: hybrid reads it as a rung on the core-scatter
 ladder, tree as an on/off switch. Remaining keyword arguments are forwarded to
 [`cutree_hybrid`](@ref) for the hybrid method and ignored for the tree method,
 which is what R does.
+
+`maxDistToLabel` is R's deprecated spelling of `maxPamDist`. When it is given it
+overrides `maxPamDist` rather than merging with it, which is what R does, so
+passing both leaves `maxDistToLabel` in charge.
 """
 function cutreeDynamic(dendro::HclustResult;
                        cutHeight::Union{Real,Nothing}=nothing,
@@ -1075,6 +1104,7 @@ function cutreeDynamic(dendro::HclustResult;
                        method::AbstractString="hybrid",
                        deepSplit=nothing,
                        distM=nothing,
+                       maxDistToLabel::Union{Real,Nothing}=nothing,
                        verbose::Integer=2, kwargs...)
     # R: met = charmatch(method, methods), then `if (is.na(met)) stop(...)`.
     methods = ("hybrid", "tree")
@@ -1091,6 +1121,16 @@ function cutreeDynamic(dendro::HclustResult;
         @warn "cutreeDynamic: method \"hybrid\" requires a valid dissimilarity matrix " *
               "\"distM\". Defaulting to method \"tree\"."
         met = 2
+    end
+
+    # R: `if (!is.null(maxDistToLabel)) { printFlush(...); maxPamDist = maxDistToLabel }`
+    # The deprecated name wins outright, even when maxPamDist was also supplied.
+    if maxDistToLabel !== nothing
+        @warn "cutreeDynamic: maxDistToLabel is deprecated. Please use maxPamDist " *
+              "instead"
+        # `kwargs` is a Base.Pairs, which has no `merge`; rebuild it by
+        # re-attaching the overridden value to the captured pairs.
+        kwargs = (; kwargs..., maxPamDist=maxDistToLabel)
     end
 
     if met == 1

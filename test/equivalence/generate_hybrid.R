@@ -104,7 +104,7 @@ nerr <- 0L
 record <- function(fx, nm, mcs, cut, res, ds, pam, med, prd, rsc,
                    mcsScatter = NA_real_, minGap = NA_real_,
                    extFnc = "", extMin = NA_real_, extNeedsDist = NA_integer_,
-                   absSplit = NA_real_) {
+                   absSplit = NA_real_, extSpec = "") {
     file <- paste0(nm, ".csv")
     write.csv(data.frame(label = as.integer(res)), file.path(REFDIR, file),
               row.names = FALSE)
@@ -123,6 +123,7 @@ record <- function(fx, nm, mcs, cut, res, ds, pam, med, prd, rsc,
         maxCoreScatter = mcsScatter, minGap = minGap,
         minAbsSplitHeight = absSplit,
         extFnc = extFnc, extMin = extMin, extNeedsDist = extNeedsDist,
+        extSpec = extSpec,
         file = file, stringsAsFactors = FALSE)
 }
 
@@ -221,6 +222,44 @@ for (fx in FIXTURES) {
                absSplit = -1e6)
         summaries <- c(summaries,
                        sprintf("%-40s modules=%d", cname, nmod(res)))
+    }
+
+    # More than one criterion. R walks them in order and stops at the first that
+    # says merge, so both the order and the short-circuit are observable: with
+    # the merging criterion first the second is never called at all, and with the
+    # refusing one first the second does get its turn. At threshold 3.0 the
+    # nearest-pair criterion merges on these fixtures (observed ~2.9-3.9) while
+    # the combined-size one refuses (observed >= 8), which is what makes the two
+    # orderings produce different labellings.
+    for (spec in c("nearest:3.0|wide:3.0", "wide:3.0|nearest:3.0",
+                   "nearest:1000|wide:1000", "wide:1000|nearest:1000")) {
+        parts <- strsplit(spec, "\\|")[[1]]
+        fns <- vapply(parts, function(pp) sub(":.*$", "", pp), character(1))
+        thrs <- as.numeric(vapply(parts, function(pp) sub("^[^:]*:", "", pp),
+                                  character(1)))
+        for (frac in c(0.30, 0.55)) {
+            cut <- frac * maxh
+            cname <- sprintf("%s_ext2_%s_f%s", nm,
+                             gsub("[|:.]", "_", spec), tagcut(frac))
+            res <- tryCatch(
+                suppressWarnings(do.call(cutreeDynamic, c(
+                    list(hc, cutHeight = cut, deepSplit = 1L, minClusterSize = 4L,
+                         method = "hybrid", distM = D, verbose = 0,
+                         maxAbsCoreScatter = 1e6, minAbsGap = -1e6,
+                         minAbsSplitHeight = -1e6,
+                         externalBranchSplitFnc = lapply(fns, function(f)
+                             EXTFNC[[f]]),
+                         minExternalSplit = thrs,
+                         externalSplitFncNeedsDistance = fns == "nearest",
+                         externalSplitOptions = rep(list(list()), length(fns)),
+                         assumeSimpleExternalSpecification = FALSE), list()))),
+                error = function(e) { nerr <<- nerr + 1L; rep(NA_integer_, n) })
+            record(fx, cname, 4L, cut, res, ds = 1L, pam = TRUE, med = FALSE,
+                   prd = TRUE, rsc = TRUE, mcsScatter = 1e6, minGap = -1e6,
+                   absSplit = -1e6, extSpec = spec)
+            summaries <- c(summaries,
+                           sprintf("%-44s modules=%d", cname, nmod(res)))
+        }
     }
 
     # Fractional minClusterSize. R never narrows the argument: the size gate is

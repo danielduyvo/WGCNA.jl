@@ -42,8 +42,10 @@ acceptance; "same output, sooner" is.
 
 ## Milestone status
 
-M0–M4 are implemented and passing. M5 is in progress; see "Roadmap to a full port"
-for the remaining scope.
+M0–M4 are implemented and passing. M5 is in progress: the label/color slice
+is done, and the next actionable unit is **step B1, `moduleEigengenes`** —
+see "M5 — module representation" under "The milestones" below for scope,
+decisions, edge cases and the definition of done.
 
 | Milestone | Scope | Status | Oracle cases |
 |---|---|---|---|
@@ -286,29 +288,97 @@ cannot be separated by file — they have to be sliced by function group.
 
 **M5 — module representation: labels, colors, eigengenes, multiData** (~55)
 
-*Progress: the label/color slice is done and gated — `normalizeLabels`,
-`labels2colors`, `standardColors`, `moduleColor_getMEprefix`, `moduleNumber`,
-`cutreeStatic`, `cutreeStaticColor`, with 52 exact-match oracle cases and a
-mutation check confirming the tie rule is pinned. Next in M5 is
-`moduleEigengenes`, which is what the rest of M5 and all of M6 consume.*
+*Status at commit `7128688`: the label/color slice is done and gated —
+`normalizeLabels`, `labels2colors`, `standardColors`,
+`moduleColor_getMEprefix`, `moduleNumber`, `cutreeStatic`,
+`cutreeStaticColor`, with 52 exact-match oracle cases. The remaining M5 work
+is planned below in dependency order.*
 
-From `Functions.R`: `moduleEigengenes`, `removeGreyME`,
-`orderMEs`, `moduleColor.getMEprefix`, `moduleNumber`, plus the label/color
-conversions (`labels2colors`, `numbers2colors`, `formatLabels`,
-`normalizeLabels`, `cutreeStaticColor`, `standardColors`, `rgcolors.func`).
-From `multiData.R`: `multiData`, `list2multiData`, `multiData2list`,
-`isMultiData`, `multiData.eigengeneSignificance`. From `quantileC.R`:
-`pmedian`, `pquantile`, `pmean`, `minWhichMin` — the per-sample module
-aggregates that eigengenes are built from. From `matchLabels.R`: `matchLabels`,
-`overlapTable`.
+#### Remaining work
 
-Eigengene cost is O(Σ n·k²) over module sizes k, so the estimate should predict
-the per-module BLAS-3 share *and* the per-module overhead at small k, which is
-where the naive estimate usually goes wrong.
+**Step B1 — `moduleEigengenes`, no missing values (the linchpin).**
 
-Design risk to settle here: `multiData` is an S3 class over a named list of
-data.frames with attributes. The Julia representation is a real decision, and
-M10's consensus objects build on it. Decide in M5, not M10.
+Spec: `WGCNA_R/R/Functions.R:31-242`. M6 and most of the rest of M5 consume
+its result, so it is the next unit of work.
+
+Available already: `cor`, `svd` (`LinearAlgebra`), R's `scale` semantics
+(centre each column, divide by its sample sd with the n-1 denominator), and
+`rowMeans`. Missing: only the `NA` path (step B2).
+
+Scope for B1: `impute=false`, `nPC=1`, `align="along average"`, `scale=true`,
+`subHubs=false`, `excludeGrey=false`, returning the full 12-field result.
+
+*Decision due before writing callers:* the return type. Use a
+`ModuleEigengenes` struct mirroring `HclustResult`, with fields `eigengenes`,
+`averageExpr`, `varExplained`, `nPC`, `validMEs`, `validColors`, `allOK`,
+`allPC`, `isPC`, `isHub`, `validAEs`, `allAEOK`. A `NamedTuple` would leak
+field assumptions into every caller.
+
+Details that will otherwise cause silent divergence:
+
+- R standardizes each **gene** across samples via `t(scale(t(datModule)))`,
+  not each sample. Match the axis exactly.
+- SVD signs are arbitrary. R fixes them by correlating each eigengene with the
+  module's mean scaled expression (`averageExpr`) and flipping when that
+  correlation is negative. This is the only reason the output is reproducible,
+  so it must be ported exactly; `align=""` skips it.
+- `varExplained` is `rowMeans(cor(svd$v[, 1:k], t(datModule), use="p")^2)`,
+  **not** squared singular values over their sum. The two disagree.
+- Module names are `ME` + level, and levels come from `factor(colors)`, i.e.
+  sorted, not order of first appearance.
+- `averageExpr` is a per-sample mean over genes of the scaled module matrix.
+
+Oracle edge cases to pin: single-gene module; constant gene (scale yields
+`NaN` -> SVD failure, which without `subHubs` is an error); `excludeGrey`
+with and without a grey module present; `excludeGrey` when grey is the only
+colour (must error); `align=""`; `scale=false`; `nPC > 10` (clamped with a
+warning); `returnValidOnly=true`.
+
+**Step B2 — missing values, `subHubs`, `nPC>1`.**
+
+- `NA` input with `impute=true` calls `impute.knn` from R's `impute` package.
+  That is an algorithm to port, not a formula to re-derive; generate oracle
+  cases with missing blocks and match them.
+- `subHubs=true` is the fallback when the SVD throws (typically a constant
+  module): covariance adjacency, soft power, hub gene, sign alignment.
+- `nPC>1` extends `varExplained` across several components.
+
+**Separate track — `multiData` and the `p*` aggregates.**
+
+`pmean`, `pquantile`, `pmedian`, `minWhichMin` (`quantileC.R`) are **not**
+used by `moduleEigengenes`. They are multi-set aggregates over a list of
+consistently shaped matrices (`parallelMean`, `parallelQuantile`), and belong
+with `multiData`. An earlier revision of this section said eigengenes were
+built from them; that was wrong — eigengenes use plain `rowMeans`.
+
+`multiData` is an S3 class over a named list of data.frames with attributes.
+Its Julia representation is a real decision and M10's consensus objects build
+on it, so settle it here, not in M10.
+
+Remaining M5 surface after B1/B2: `removeGreyME`, `orderMEs`,
+`consensusOrderMEs`, `orderMEsByHierarchicalConsensus`, `matchLabels`,
+`overlapTable`, `numbers2colors`, `formatLabels`, `rgcolors.func`, and the
+`multiData` family.
+
+#### Definition of done for any step
+
+1. A generator `test/equivalence/generate_<name>.R` writing `ref/` CSVs.
+2. A standalone `test/equivalence/compare_<name>.jl` runner.
+3. A gated `@testset` in `test/runtests.jl`, so `Pkg.test()` covers it.
+4. A `docs/estimates.md` entry when there is a non-trivial complexity claim.
+5. A mutation check for any discrete or tie-sensitive rule.
+
+#### Verifying the current state
+
+```
+Rscript test/equivalence/generate_fixtures.R        # only if ref/ is absent
+Rscript test/equivalence/generate_modulecolor.R
+julia --project=. test/equivalence/compare_modulecolor.jl   # 52 passed, 0 failed
+julia --project=. -e 'using Pkg; Pkg.test()'                # 5765/5765
+```
+
+`Rscript test/equivalence/generate_colors.R > src/stdcolors.jl` regenerates the
+frozen 435-entry palette; the output should diff clean.
 
 **M6 — eigengene comparison and branch ordering** (~30)
 

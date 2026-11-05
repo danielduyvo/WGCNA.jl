@@ -1105,4 +1105,108 @@ end
         @test multi >= 300
         @test nfail == 0
     end
+
+    @testset "module labels and colors (M5)" begin
+        # --- normalizeLabels: tie rule and zero handling -------------------
+        # R ranks by descending group size and breaks ties by ascending label.
+        @test normalizeLabels([1, 1, 2, 2, 3, 3]) == [1, 1, 2, 2, 3, 3]
+        @test normalizeLabels([9, 9, 4, 4, 7, 7, 1, 1]) == [4, 4, 2, 2, 3, 3, 1, 1]
+        @test normalizeLabels([0, 0, 3, 3, 3, 1, 1]) == [0, 0, 1, 1, 1, 2, 2]
+        # keepZero=false ranks the zero group like any other: sizes 3 (label 3),
+        # then 2 (labels 0 and 1) with the tie going to the lower label.
+        @test normalizeLabels([0, 0, 3, 3, 3, 1, 1]; keepZero=false) == [2, 2, 1, 1, 1, 3, 3]
+        @test normalizeLabels([5, 5, 5, 2, 2, 9]) == [1, 1, 1, 2, 2, 3]
+        @test normalizeLabels(Int[]) == Int[]
+
+        # --- labels2colors -------------------------------------------------
+        @test labels2colors([0, 1, 1, 2, 2, 2, 3])[1] == "grey"
+        @test labels2colors([0, 1, 1, 2, 2, 2, 3])[2] == "turquoise"
+        @test labels2colors([0, 1, 1, 2, 2, 2, 3])[4] == "blue"
+        # Character labels share one factor code.
+        @test labels2colors(["a", "b", "a", "c", "b"]) ==
+              ["turquoise", "blue", "turquoise", "brown", "blue"]
+        # NA takes naColor, distinct from the zero/grey default.
+        @test labels2colors([1.0, NaN, 2.0]; naColor="white") ==
+              ["turquoise", "white", "blue"]
+        # Shape is preserved.
+        @test size(labels2colors(reshape([1, 2, 2, 0, 1, 3], 2, 3))) == (2, 3)
+        # More labels than palette entries repeats with ".1" suffixes.
+        c436 = labels2colors(collect(1:436))
+        @test c436[435] == standardColors()[435]
+        @test c436[436] == standardColors()[1] * ".1"
+
+        # --- standardColors / prefix ---------------------------------------
+        @test length(standardColors()) == 435
+        @test standardColors(3) == ["turquoise", "blue", "brown"]
+        @test_throws ArgumentError standardColors(436)
+        @test moduleColor_getMEprefix() == "ME"
+
+        # --- oracle cases ---------------------------------------------------
+        if EQDATA
+            lab_cases = [
+                ("simple",   [0, 1, 1, 2, 2, 2, 3]),
+                ("ties",     [1, 1, 2, 2, 3, 3]),
+                ("ties4",    [9, 9, 4, 4, 7, 7, 1, 1]),
+                ("zeros",    [0, 0, 3, 3, 3, 1, 1]),
+                ("gaps",     [5, 5, 5, 2, 2, 9]),
+                ("negative", [-1, -1, -1, 2, 2, 2, 2]),
+                ("single",   [7, 7, 7, 7]),
+                ("allzero",  [0, 0, 0]),
+            ]
+            nchecked = 0
+            for (nm, lab) in lab_cases, (suffix, keep) in (("keep", true), ("nokeep", false))
+                key = "normlabels_$(nm)_$(suffix)"
+                r = EquivHarness.check_strings(() -> normalizeLabels(lab; keepZero=keep), key)
+                r === nothing && continue
+                @testset "$key" begin
+                    @test r[1] == 0
+                end
+                nchecked += 1
+            end
+
+            color_cases = [
+                ("colors_simple",           () -> labels2colors([0, 1, 1, 2, 2, 2, 3])),
+                ("colors_zeroIsGrey_false", () -> labels2colors([1, 1, 2, 2, 2]; zeroIsGrey=false)),
+                ("colors_overflow",         () -> labels2colors(collect(1:436))),
+                ("colors_overflow_gap",     () -> labels2colors([1, 2, 500])),
+                ("colors_na",               () -> labels2colors([1.0, NaN, 2.0, 0.0])),
+                ("colors_na_custom",        () -> labels2colors([1.0, NaN, 2.0]; naColor="white")),
+                ("colors_char",             () -> labels2colors(["a", "b", "a", "c", "b"])),
+                ("colors_palette",          () -> labels2colors([1, 2, 3, 0]; colorSeq=["red", "green", "blue"])),
+                ("colors_matrix_dim",       () -> vec(labels2colors(reshape([1, 2, 2, 0, 1, 3], 2, 3)))),
+            ]
+            for (key, f) in color_cases
+                r = EquivHarness.check_strings(f, key)
+                r === nothing && continue
+                @testset "$key" begin
+                    @test r[1] == 0
+                end
+                nchecked += 1
+            end
+
+            # moduleNumber / cutreeStatic on the shared R-published dissimilarity.
+            inpath = joinpath(EquivHarness.REFDIR, "dense_linkage_input.csv")
+            if isfile(inpath)
+                hc = hclust(EquivHarness.readmat(inpath); method="average")
+                hs = sort(unique(hc.height))
+                idx = max.(1, floor.(Int, length(hs) .* [0.5, 0.7, 0.9]))
+                hcuts = hs[idx]
+                for hi in 1:3, ms in (1, 2, 3)
+                    base = "h$(hi)_ms$(ms)"
+                    for (pfx, g) in (("modnum", () -> moduleNumber(hc; cutHeight=hcuts[hi], minSize=ms)),
+                                     ("cutreestatic", () -> cutreeStatic(hc; cutHeight=hcuts[hi], minSize=ms)),
+                                     ("cutreecolor", () -> cutreeStaticColor(hc; cutHeight=hcuts[hi], minSize=ms)))
+                        r = EquivHarness.check_strings(g, "$(pfx)_$(base)")
+                        r === nothing && continue
+                        @testset "$(pfx)_$(base)" begin
+                            @test r[1] == 0
+                        end
+                        nchecked += 1
+                    end
+                end
+            end
+            @info "checked $nchecked modulecolor oracle cases"
+        end
+    end
+
 end

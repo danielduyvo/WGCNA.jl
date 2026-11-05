@@ -26,6 +26,8 @@ export adjacency, TOMsimilarity, TOMdist
 export dist
 export hclust, cutree, HclustResult
 export cutreeDynamic, cutreeDynamicTree, cutree_hybrid
+export standardColors, normalizeLabels, labels2colors, moduleNumber,
+       cutreeStatic, cutreeStaticColor, moduleColor_getMEprefix
 
 import LinearAlgebra: mul!, BlasInt
 import Statistics: mean
@@ -38,5 +40,7 @@ include("network.jl")
 include("distances.jl")
 include("hclust.jl")
 include("treecut.jl")
+include("stdcolors.jl")
+include("modulecolor.jl")
 
 end # module WGCNA

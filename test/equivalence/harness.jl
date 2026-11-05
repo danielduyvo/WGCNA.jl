@@ -59,4 +59,35 @@ function check_case(fixture::AbstractString, key::AbstractString, f)
     compare(A, B)
 end
 
+"Read a single-column reference CSV as a Vector{String}, skipping the \"value\" header."
+function readstrings(path::AbstractString)
+    raw, _ = readdlm(path, ',', String, header = true)
+    vec(raw)
+end
+
+"""
+    compare_strings(A, B) -> (nmismatch, ok)
+
+Exact elementwise comparison for discrete results (color names, integer labels).
+Returns the number of differing positions rather than a tolerance, since these
+outputs are categorical.
+"""
+function compare_strings(A::AbstractVector{<:AbstractString}, B::AbstractVector{<:AbstractString})
+    length(A) == length(B) || error("length mismatch $(length(A)) vs $(length(B))")
+    nm = 0
+    for i in eachindex(A, B)
+        A[i] == B[i] || (nm += 1)
+    end
+    (nm, nm == 0)
+end
+
+"Run one named string-valued case: compare `f()` against `ref/<key>.csv`."
+function check_strings(f, key::AbstractString)
+    refpath = joinpath(REFDIR, "$(key).csv")
+    isfile(refpath) || return nothing
+    A = string.(f())
+    B = readstrings(refpath)
+    compare_strings(A, B)
+end
+
 end # module

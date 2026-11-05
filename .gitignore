@@ -10,3 +10,8 @@ docs/build/
 # they are seeded random draws that regenerate on demand and the sweep is ~28 MB,
 # so they are not worth carrying in the repository.
 test/benchmark/data/bench_treecut_*.csv
+
+# Label vectors for the M5 label-layer benchmark. Same reasoning: the R script
+# writes them and the Julia script reads them back so both process identical
+# input, but they regenerate from a seed and the 5M case is ~17 MB.
+test/benchmark/data/bench_labels_*.txt

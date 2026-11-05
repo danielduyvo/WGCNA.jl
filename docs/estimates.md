@@ -286,6 +286,37 @@ stable-sort tie rules are pinned too, not just the grouping. Both corpora run
 inside `test/runtests.jl` with coverage floors, so a regeneration that silently
 degraded to all-zero labels would fail rather than pass quietly.
 
+## M5 label layer (measured)
+
+`normalizeLabels` / `labels2colors` are the first slice of M5. Prediction before
+measuring: `normalizeLabels` is O(p log p) (a factor + table + rank over p
+labels) and `labels2colors` is O(p) (one map per label, no sort). Neither has
+arithmetic worth vectorizing, so both should be memory-bound; the useful question
+is only whether the constant is competitive with R.
+
+Best of three after a warm-up, on the same label vector (written by the R script,
+so both sides process identical input). Checksums are the sum of the normalized
+labels and the sum of the color-name bytes, and match exactly at every size.
+
+| p | modules | R `normalizeLabels` | Julia | R `labels2colors` | Julia |
+|---|---|---|---|---|---|
+| 100,000 | 50 | 0.0060 s | 0.0020 s | 0.0040 s | 0.0004 s |
+| 1,000,000 | 100 | 0.0740 s | 0.0328 s | 0.0440 s | 0.0046 s |
+| 5,000,000 | 200 | 0.3780 s | 0.2225 s | 0.2920 s | 0.0252 s |
+
+Reading:
+
+- `normalizeLabels` is 1.7-3x faster than R. Scaling 1M -> 5M is 5.1x (R) and
+  6.8x (Julia) for 5x the input, consistent with the predicted O(p log p). The
+  100,000 row is near the timer floor for both and should not be over-read.
+- `labels2colors` is ~10x faster and scales linearly as predicted (5.5x for 5x
+  input). R's cost here is dominated by `factor()`/character handling.
+- No optimization target. Both are well inside the noise of any real pipeline
+  next to `adjacency`/`TOMsimilarity`, which is why nothing here was tuned.
+
+Reproduce: `Rscript test/benchmark/bench_modulecolor.R <p> <nmod>` then
+`julia --project=. test/benchmark/bench_modulecolor.jl <p> <nmod>`.
+
 ## Scaling notes for later milestones (estimates, not yet measured)
 
 | Operation | Complexity | Note |
@@ -298,6 +329,7 @@ degraded to all-zero labels would fail rather than pass quietly.
 | `cutree` | O(p) | **measured M3**; negligible next to `hclust` |
 | ~~`cutreeDynamicTree`~~ | ~~O(p)~~ -> **O(p log p) deep** | **measured M4**; ~20x R, linear in practice |
 | ~~`cutreeHybrid`~~ | ~~O(p log p) + PAM O(p^2)~~ -> **O(p^2)** | **measured M4**; ~6x R, quadratic |
+| `moduleEigengenes` | O(sum n*k^2) over module sizes k | M5 next; predict BLAS-3 share and small-k overhead |
 | `blockwiseModules` | blocks keep peak memory O(block^2) | |
 | `modulePreservation` | O(nPerm * p^2 * n) | the real cost driver |
 

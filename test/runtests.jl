@@ -1209,4 +1209,52 @@ end
         end
     end
 
+    @testset "R oracle equivalence (moduleEigengenes)" begin
+        if !EQDATA
+            @info "skipping moduleEigengenes equivalence tests: run generate_moduleeigengenes.R first"
+        else
+            include(joinpath(EQDIR, "compare_moduleeigengenes.jl"))
+        end
+    end
+
+    @testset "R oracle equivalence (multidata)" begin
+        if !EQDATA
+            @info "skipping multidata equivalence tests: run generate_multidata.R first"
+        else
+            include(joinpath(EQDIR, "compare_multidata.jl"))
+        end
+    end
+
+    @testset "R oracle equivalence (removeGrey/orderMEs)" begin
+        if !EQDATA
+            @info "skipping removeGrey/orderMEs equivalence tests"
+        else
+            include(joinpath(EQDIR, "compare_removegrey_orderme.jl"))
+        end
+    end
+
+    @testset "R oracle equivalence (matchLabels/overlapTable)" begin
+        if !EQDATA
+            @info "skipping matchLabels/overlapTable equivalence tests"
+        else
+            include(joinpath(EQDIR, "compare_matchlabels.jl"))
+        end
+    end
+
+    @testset "R oracle equivalence (consensusME)" begin
+        if !EQDATA
+            @info "skipping consensusME equivalence tests"
+        else
+            include(joinpath(EQDIR, "compare_consensusme.jl"))
+        end
+    end
+
+    @testset "R oracle equivalence (branchsplit)" begin
+        if !EQDATA
+            @info "skipping branchsplit equivalence tests"
+        else
+            include(joinpath(EQDIR, "compare_branchsplit.jl"))
+        end
+    end
+
 end

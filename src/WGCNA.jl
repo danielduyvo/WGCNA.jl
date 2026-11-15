@@ -28,9 +28,16 @@ export hclust, cutree, HclustResult
 export cutreeDynamic, cutreeDynamicTree, cutree_hybrid
 export standardColors, normalizeLabels, labels2colors, moduleNumber,
        cutreeStatic, cutreeStaticColor, moduleColor_getMEprefix
+export moduleEigengenes, ModuleEigengenes
+export removeGreyME, orderMEs, consensusOrderMEs, consensusMEDissimilarity
+export alignedFirstPC, branchEigengeneDissim, branchEigengeneSimilarity
+export rgcolors_func
+export matchLabels, overlapTable
+export MultiData, DataSet, multiData, list2multiData, multiData2list
+export pmean, pmean_fromlist, pquantile, pquantile_fromlist, pmedian, minWhichMin
 
-import LinearAlgebra: mul!, BlasInt
-import Statistics: mean
+import LinearAlgebra: mul!, BlasInt, svd
+import Statistics: mean, cov
 import Random: Xoshiro
 
 include("rng.jl")
@@ -42,5 +49,12 @@ include("hclust.jl")
 include("treecut.jl")
 include("stdcolors.jl")
 include("modulecolor.jl")
+include("moduleeigengenes.jl")
+include("moduleorder.jl")
+include("consensusme.jl")
+include("branchsplit.jl")
+include("multidata.jl")
+include("rgcolors.jl")
+include("matchlabels.jl")
 
 end # module WGCNA

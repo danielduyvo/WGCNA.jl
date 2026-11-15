@@ -42,10 +42,19 @@ acceptance; "same output, sooner" is.
 
 ## Milestone status
 
-M0–M4 are implemented and passing. M5 is in progress: the label/color slice
-is done, and the next actionable unit is **step B1, `moduleEigengenes`** —
-see "M5 — module representation" under "The milestones" below for scope,
-decisions, edge cases and the definition of done.
+M0–M4 are implemented and passing. M5 is in progress: label/color slice,
+step B1 (`moduleEigengenes`), the `multiData` representation, `removeGreyME`,
+`orderMEs`, `matchLabels`, `overlapTable`, the multiData aggregates, and
+`consensusOrderMEs` (on top of the new `consensusMEDissimilarity`) are
+implemented and oracle-gated. Remaining M5 work:
+`orderMEsByHierarchicalConsensus` (needs the M6 hierarchical dissimilarity and
+M10 consensus calculations), plus `numbers2colors`/`formatLabels` (deferred
+to M14). M6 has started: `consensusMEDissimilarity` (public + dotted worker) and the
+branch-eigengene family (`alignedFirstPC`, `branchEigengeneDissim`,
+`branchEigengeneSimilarity`) are implemented and oracle-gated. Remaining M6
+work that needs M10 consensus infrastructure:
+`hierarchicalConsensusMEDissimilarity`, `hierarchicalBranchEigengeneDissim`,
+`orderMEsByHierarchicalConsensus`. See "M5 — module representation" below.
 
 | Milestone | Scope | Status | Oracle cases |
 |---|---|---|---|
@@ -54,9 +63,9 @@ decisions, edge cases and the definition of done.
 | M2 | `adjacency`, `TOMsimilarity`, `TOMdist` | done | 101 |
 | M3 | `dist`, `hclust`, `cutree` | done | 411 gated + 66 ungated |
 | M4 | `cutreeDynamicTree`, `cutreeDynamic(method="hybrid")` | done | 840 tree + 1035 hybrid |
-| M5 | module labels/colors/eigengenes/multiData | **in progress** (label slice) | 52 |
+| M5 | module labels/colors/eigengenes/multiData | **in progress** (label + eigengene slice) | 62 |
+| M6 | eigengene comparison and branch ordering | in progress (consensus + branchEigengene) | 13 |
 | M6+ | *see "Roadmap to a full port"* | not started | — |
-
 Full suite: **5765 assertions passing** via `Pkg.test()`.
 
 Every file in `test/equivalence/ref/` is either referenced by a manifest or read
@@ -230,6 +239,8 @@ as each becomes measured.
     julia --project=. test/equivalence/compare_tree.jl
     julia --project=. test/equivalence/compare_treecut.jl
     julia --project=. test/equivalence/compare_hybrid.jl
+    julia --project=. test/equivalence/compare_consensusme.jl
+    julia --project=. test/equivalence/compare_branchsplit.jl
 
     # reference regeneration (requires R + the WGCNA/dynamicTreeCut sources)
     Rscript test/equivalence/generate_fixtures.R

@@ -1257,4 +1257,12 @@ end
         end
     end
 
+    @testset "R oracle equivalence (M8 connectivity)" begin
+        if !EQDATA
+            @info "skipping M8 equivalence tests"
+        else
+            include(joinpath(EQDIR, "compare_m8.jl"))
+        end
+    end
+
 end

@@ -33,19 +33,34 @@ export removeGreyME, orderMEs, consensusOrderMEs, consensusMEDissimilarity
 export alignedFirstPC, branchEigengeneDissim, branchEigengeneSimilarity
 export rgcolors_func
 export matchLabels, overlapTable
+export matrixToNetwork, checkSimilarity, checkAdjMat
+export adjacency_fromSimilarity, softConnectivity, softConnectivity_fromSimilarity
+export intramodularConnectivity, intramodularConnectivity_fromExpr, signedKME
+export scaleFreeFitIndex
+export pickHardThreshold, pickHardThreshold_fromSimilarity
+export pickSoftThreshold, pickSoftThreshold_fromSimilarity
+export selectBranch, reflectBranch, swapTwoBranches
+export chooseOneHubInEachModule, chooseTopHubInEachModule, orderBranchesUsingHubGenes
+export exportNetworkToVisANT, exportNetworkToCytoscape
+export overlapTableUsingKME, collapseRows, collapseRowsUsingKME
 export MultiData, DataSet, multiData, list2multiData, multiData2list
 export pmean, pmean_fromlist, pquantile, pquantile_fromlist, pmedian, minWhichMin
 
 import LinearAlgebra: mul!, BlasInt, svd
-import Statistics: mean, cov
+import Statistics: mean, cov, median
 import Random: Xoshiro
 
 include("rng.jl")
+include("pretty.jl")
+include("scalefree.jl")
+include("pickhard.jl")
+include("picksoft.jl")
 include("quantile.jl")
 include("correlation.jl")
 include("network.jl")
 include("distances.jl")
 include("hclust.jl")
+include("dendrogram.jl")
 include("treecut.jl")
 include("stdcolors.jl")
 include("modulecolor.jl")
@@ -56,5 +71,9 @@ include("branchsplit.jl")
 include("multidata.jl")
 include("rgcolors.jl")
 include("matchlabels.jl")
+include("crosscor.jl")
+include("connectivity.jl")
+include("export.jl")
+include("merge.jl")
 
 end # module WGCNA

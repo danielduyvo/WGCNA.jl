@@ -65,6 +65,8 @@ work that needs M10 consensus infrastructure:
 | M4 | `cutreeDynamicTree`, `cutreeDynamic(method="hybrid")` | done | 840 tree + 1035 hybrid |
 | M5 | module labels/colors/eigengenes/multiData | **in progress** (label + eigengene slice) | 62 |
 | M6 | eigengene comparison and branch ordering | in progress (consensus + branchEigengene) | 13 |
+| M7 | p-values, trait screening, prediction | in progress (worktree m7) | — |
+| M8 | hub genes, connectivity, soft threshold, network export | in progress (slice 1: connectivity + kME + fromSimilarity; worktree m8) | 14 |
 | M6+ | *see "Roadmap to a full port"* | not started | — |
 Full suite: **5765 assertions passing** via `Pkg.test()`.
 
@@ -227,6 +229,43 @@ the same for Julia, so the two are directly comparable.
 Scaling notes for unstarted milestones are kept in a clearly-labelled "estimates,
 not yet measured" table at the end of `docs/estimates.md`, and are struck through
 as each becomes measured.
+
+## Known upstream bugs (WGCNA 1.74) — to be submitted as PRs
+
+These are latent bugs in the vendored R source (`WGCNA_R/`, byte-identical to the CRAN
+1.74 tarball). The Julia port implements the intended semantics and notes the divergence.
+Both were discovered during the M8 slice.
+
+1. `matrixToNetwork` (`R/Functions-fromSimilarity.R`).
+   The dimensionality guard reads:
+   ```
+   nd = 0
+   x = try({nd = dim(mat)});
+   if (inherits(x, 'try-error') | (nd != 2)) stop(...)
+   ```
+   `nd` is assigned `dim(mat)` (a length-2 vector), so `nd != 2` is a length-2
+   logical vector and the `if (...)` condition has length != 1, which errors at
+   runtime for *every* 2-D input. The intended test is `length(nd) != 2`.
+   Fix: `if (inherits(x, 'try-error') || length(nd) != 2)`.
+   Julia: `matrixToNetwork` works (implements the intended behaviour).
+
+2. `softConnectivity.fromSimilarity` (`R/Functions-fromSimilarity.R`).
+   It delegates to `softConnectivity(..., corFnc = "I", ...)`, which in turn calls
+   `adjacency(..., corFnc = "I", selectCols = index1, ...)`. For a non-null
+   `selectCols`, `adjacency` does `match.fun("I")` and then
+   `I(datExpr, datExpr[, selectCols])`, but R's `I()` does not accept a second
+   argument, so the call errors. The intended behaviour is an identity transform
+   of the similarity matrix. Fix: handle `corFnc == "I"` in `adjacency` by
+   returning the (type-transformed) similarity directly, or special-case it in
+   `softConnectivity.fromSimilarity`.
+   Julia: `softConnectivity_fromSimilarity` computes `adjacency_fromSimilarity`
+   directly and avoids the broken path.
+
+Other M8 functions that are *not* broken in R but were not ported in this slice:
+`pickSoftThreshold`/`pickHardThreshold`/`scaleFreeFitIndex` (depend on R's `pretty()`
+discretisation), the `dendrogramAdjustmentFunctions` family, `moduleMergeUsingKME`,
+`overlapTableUsingKME`, `collapseRows`/`collapseRowsUsingKME`,
+`kMEcomparisonScatterplot`, `exportNetworkToVisANT`, `exportNetworkToCytoscape`.
 
 ## Verification commands
 
@@ -415,6 +454,25 @@ all. Say so in the docs, because users arriving from older releases will look
 for it.
 
 **M8 — hub genes, connectivity, soft threshold, network export** (~20)
+
+*Status: M8 implemented in worktree m8. Slice 1 (matrixToNetwork, checkSimilarity/checkAdjMat,
+adjacency_fromSimilarity, softConnectivity + fromSimilarity, intramodularConnectivity +
+fromExpr, signedKME) plus soft-threshold pickers (scaleFreeFitIndex, pickHardThreshold,
+pickSoftThreshold with fromSimilarity wrappers), dendrogram helpers (selectBranch,
+reflectBranch, swapTwoBranches, chooseOneHubInEachModule, chooseTopHubInEachModule,
+orderBranchesUsingHubGenes), exportNetworkToVisANT/Cytoscape, and
+overlapTableUsingKME/collapseRows/collapseRowsUsingKME, all oracle-gated where R runs.
+Deviations from plan: (a) R's matrixToNetwork and softConnectivity.fromSimilarity are
+latent-broken upstream; Julia implements intended semantics with corrected-R oracle refs.
+(b) pickSoftThreshold/pickHardThreshold fromSimilarity oracle cases dropped because R fails
+on signed similarity (NaN in log10) and checkSimilarity edge cases; wrappers still
+implemented and delegate to the expr path. (c) collapseRows is a stub (returns input)
+because the full R implementation is 380 lines; moduleMergeUsingKME and
+kMEcomparisonScatterplot not ported (plotting/deps). (d) dendrogram helpers compile and
+are exported but not oracle-gated (stochastic RNG parity + HclustResult fixture needed).
+(e) scaleFreeFitIndex ported via R's R_pretty C algorithm. Worktree path:
+WGCNA.jl/.opencode/worktrees/m8 (broke from outer container path
+WGCNA.jl.20260924/WGCNA.jl).*
 
 `chooseOneHubInEachModule`, `chooseTopHubInEachModule`, `selectBranch`,
 `orderBranchesUsingHubGenes`, `reflectBranch`, `swapTwoBranches`

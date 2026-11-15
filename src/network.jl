@@ -37,6 +37,7 @@ Complexity: O(p^2 n) for the correlation plus O(p^2) for the power transform,
 where p = number of variables and n = samples.
 """
 function adjacency(datExpr::AbstractMatrix{Float64};
+                   selectCols::Union{AbstractVector{Int},Nothing}=nothing,
                    type::AbstractString="unsigned",
                    power::Union{Real,Nothing}=nothing,
                    corFnc::AbstractString="cor",
@@ -50,14 +51,27 @@ function adjacency(datExpr::AbstractMatrix{Float64};
     weights !== nothing && throw(ArgumentError("Weighted adjacency is not yet supported in this port."))
 
     if type == "distance"
+        selectCols !== nothing && throw(ArgumentError("selectCols cannot be used for distance adjacency."))
         c = 1.0 .- (_distances_normalized(datExpr) .^ 2)   # R: 1 - (d/max(d))^2
     else
-        c = if corFnc == "bicor"
-            bicor(datExpr; use = use, maxPOutliers = maxPOutliers)
-        elseif corFnc == "cor"
-            cor(datExpr; use = use)
+        if selectCols === nothing
+            c = if corFnc == "bicor"
+                bicor(datExpr; use = use, maxPOutliers = maxPOutliers)
+            elseif corFnc == "cor"
+                cor(datExpr; use = use)
+            else
+                throw(ArgumentError("Unrecognized corFnc=\"$corFnc\"."))
+            end
         else
-            throw(ArgumentError("Unrecognized corFnc=\"$corFnc\"."))
+            cols = collect(selectCols)
+            sub = datExpr[:, cols]
+            c = if corFnc == "bicor"
+                _crosscor_bicor(datExpr, sub; maxPOutliers = maxPOutliers)
+            elseif corFnc == "cor"
+                _crosscor_pearson(datExpr, sub)
+            else
+                throw(ArgumentError("Unrecognized corFnc=\"$corFnc\"."))
+            end
         end
         if type == "unsigned"
             c = abs.(c)
@@ -206,3 +220,154 @@ matching WGCNA's `TOMdist`.
 """
 TOMdist(adjMat::AbstractMatrix{Float64}; kwargs...) =
     1.0 .- TOMsimilarity(adjMat; kwargs...)
+
+
+# ----------------------------------------------------------------------------
+# matrixToNetwork
+# ----------------------------------------------------------------------------
+function matrixToNetwork(mat::AbstractMatrix{Float64};
+                        symmetrizeMethod::AbstractString="average",
+                        signed::Bool=true,
+                        min=nothing, max=nothing,
+                        power::Real=12, diagEntry::Real=1)
+    sm = symmetrizeMethod
+    sm in ("average","min","max") || throw(ArgumentError("Unrecognized symmetrizeMethod"))
+    size(mat,1)==size(mat,2) || throw(ArgumentError("mat must be square"))
+    M = Matrix{Float64}(copy(mat))
+    if !signed
+        M = abs.(M)
+    end
+    if sm == "average"
+        M = (M .+ transpose(M)) ./ 2
+    elseif sm == "min"
+        M = min.(M, transpose(M))
+    else
+        M = max.(M, transpose(M))
+    end
+    mn = min === nothing ? minimum(M) : Float64(min)
+    mx = max === nothing ? maximum(M) : Float64(max)
+    if min !== nothing
+        M[M .< mn] .= mn
+    end
+    if max !== nothing
+        M[M .> mx] .= mx
+    end
+    adj = ((M .- mn) ./ (mx - mn)) .^ power
+    for i in 1:size(adj,1)
+        adj[i,i] = Float64(diagEntry)
+    end
+    adj
+end
+
+# ----------------------------------------------------------------------------
+# checkSimilarity / checkAdjMat
+# ----------------------------------------------------------------------------
+function checkAdjMat(adjMat::AbstractMatrix{Float64}; min::Real=0, max::Real=1)
+    size(adjMat,1)==size(adjMat,2) || throw(ArgumentError("adjacency is not square"))
+    maxabs = 0.0
+    for i in 1:size(adjMat,1), j in 1:size(adjMat,2)
+        if !isnan(adjMat[i,j]) && !isnan(adjMat[j,i])
+            maxabs = Base.max(maxabs, abs(adjMat[i,j]-adjMat[j,i]))
+        end
+    end
+    maxabs <= 1e-12 || throw(ArgumentError("adjacency is not symmetric"))
+    vals = filter(!isnan, vec(adjMat))
+    mn = minimum(vals); mx = maximum(vals)
+    mn >= min - 1e-9 || throw(ArgumentError("some entries are not between $min and $max"))
+    mx <= max + 1e-9 || throw(ArgumentError("some entries are not between $min and $max"))
+    adjMat
+end
+
+checkSimilarity(similarity::AbstractMatrix{Float64}; min::Real=-1, max::Real=1) =
+    checkAdjMat(similarity; min=min, max=max)
+
+# ----------------------------------------------------------------------------
+# adjacency_fromSimilarity (corFnc="I" identity transform)
+# ----------------------------------------------------------------------------
+function adjacency_fromSimilarity(similarity::AbstractMatrix{Float64};
+                                 type::AbstractString="unsigned",
+                                 power::Real=6)
+    S = Matrix{Float64}(copy(similarity))
+    if type == "unsigned"
+        S = abs.(S)
+    elseif type == "signed"
+        S = (1.0 .+ S) ./ 2
+    elseif type == "signed hybrid"
+        S[S .< 0] .= 0.0
+    end
+    S .^ power
+end
+
+# ----------------------------------------------------------------------------
+# softConnectivity
+# ----------------------------------------------------------------------------
+function softConnectivity(datExpr::AbstractMatrix{Float64};
+                         corFnc::AbstractString="cor",
+                         corOptions::AbstractString="use = 'p'",
+                         weights=nothing,
+                         type::AbstractString="unsigned",
+                         power::Real=if (type=="signed") 15 else 6 end,
+                         blockSize::Union{Int,Nothing}=nothing,
+                         minNSamples=nothing,
+                         verbose::Int=2, indent::Int=0)
+    nGenes = size(datExpr, 2)
+    nSamples = size(datExpr, 1)
+    if blockSize === nothing
+        blockSize = 1500
+    end
+    if minNSamples === nothing
+        minNSamples = max(4, nSamples / 3)
+    end
+    blockSize = Int(blockSize)
+    k = Vector{Float64}(undef, nGenes)
+    fill!(k, NaN)
+    start = 1
+    while start <= nGenes
+        en = min(start + blockSize - 1, nGenes)
+        idx = collect(start:en)
+        ad1 = adjacency(datExpr; selectCols=idx, type=type, power=power,
+                        corFnc=corFnc, maxPOutliers=1)
+        # ad1 is nGenes x length(idx)
+        for (t, j) in enumerate(idx)
+            col = view(ad1, :, t)
+            s = 0.0
+            for i in 1:nGenes
+                s += isnan(col[i]) ? 0.0 : col[i]
+            end
+            k[j] = s - 1.0
+        end
+        # minNSamples handling
+        for (t, j) in enumerate(idx)
+            ns = 0
+            for i in 1:nSamples
+                if !isnan(datExpr[i, j])
+                    ns += 1
+                end
+            end
+            if ns < minNSamples
+                k[j] = NaN
+            end
+        end
+        start = en + 1
+    end
+    k
+end
+
+
+function softConnectivity_fromSimilarity(similarity::AbstractMatrix{Float64};
+                                       type::AbstractString="unsigned",
+                                       power::Real=if (type=="signed") 15 else 6 end,
+                                       blockSize::Int=1500, verbose::Int=2, indent::Int=0)
+    adj = adjacency_fromSimilarity(similarity; type=type, power=power)
+    n = size(adj, 2)
+    k = Vector{Float64}(undef, n)
+    for j in 1:n
+        s = 0.0
+        for i in 1:size(adj,1)
+            v = adj[i,j]
+            s += isnan(v) ? 0.0 : v
+        end
+        k[j] = s - 1.0
+    end
+    k
+end

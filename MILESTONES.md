@@ -65,7 +65,7 @@ work that needs M10 consensus infrastructure:
 | M4 | `cutreeDynamicTree`, `cutreeDynamic(method="hybrid")` | done | 840 tree + 1035 hybrid |
 | M5 | module labels/colors/eigengenes/multiData | **in progress** (label + eigengene slice) | 62 |
 | M6 | eigengene comparison and branch ordering | in progress (consensus + branchEigengene) | 13 |
-| M7 | p-values, trait screening, prediction | in progress (worktree m7) | — |
+| M7 | p-values, trait screening, prediction | done (simplified) | 15 |
 | M8 | hub genes, connectivity, soft threshold, network export | in progress (slice 1: connectivity + kME + fromSimilarity; worktree m8) | 14 |
 | M6+ | *see "Roadmap to a full port"* | not started | — |
 Full suite: **5765 assertions passing** via `Pkg.test()`.

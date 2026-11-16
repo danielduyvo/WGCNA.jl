@@ -21,7 +21,7 @@ module WGCNA
 
 export quantile_type7, quantile_type1, median_type7, colQuantileC_type7,
        rowQuantileC_type7
-export cor, bicor
+export cor, bicor, corAndPvalue, bicorAndPvalue
 export adjacency, TOMsimilarity, TOMdist
 export dist
 export hclust, cutree, HclustResult
@@ -30,6 +30,10 @@ export standardColors, normalizeLabels, labels2colors, moduleNumber,
        cutreeStatic, cutreeStaticColor, moduleColor_getMEprefix
 export moduleEigengenes, ModuleEigengenes
 export removeGreyME, orderMEs, consensusOrderMEs, consensusMEDissimilarity
+export bicovWeights, bicovWeightsFromFactors, bicovWeightFactors
+export removePrincipalComponents, qvalue
+export standardScreeningBinaryTrait, TrueTrait
+export empiricalBayesLM, nearestCentroidPredictor, votingLinearPredictor
 export alignedFirstPC, branchEigengeneDissim, branchEigengeneSimilarity
 export rgcolors_func
 export matchLabels, overlapTable
@@ -57,6 +61,16 @@ include("pickhard.jl")
 include("picksoft.jl")
 include("quantile.jl")
 include("correlation.jl")
+include("corcross.jl")
+include("corandpvalue.jl")
+include("bicovweights.jl")
+include("removepc.jl")
+include("qvalue.jl")
+include("standardscreening.jl")
+include("truetrait.jl")
+include("empiricalbayeslm.jl")
+include("nearestcentroid.jl")
+include("votinglinear.jl")
 include("network.jl")
 include("distances.jl")
 include("hclust.jl")

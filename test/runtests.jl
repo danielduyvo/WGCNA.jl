@@ -1257,6 +1257,14 @@ end
         end
     end
 
+    @testset "R oracle equivalence (corAndPvalue)" begin
+        if !EQDATA
+            @info "skipping corAndPvalue equivalence tests"
+        else
+            include(joinpath(EQDIR, "compare_corandpvalue.jl"))
+        end
+    end
+
     @testset "R oracle equivalence (M8 connectivity)" begin
         if !EQDATA
             @info "skipping M8 equivalence tests"

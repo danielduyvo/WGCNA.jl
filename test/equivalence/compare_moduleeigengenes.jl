@@ -1,8 +1,14 @@
 using WGCNA
 using DelimitedFiles
 
-const EQDIR = joinpath(@__DIR__, "..", "equivalence")
-const REFDIR = joinpath(EQDIR, "ref")
+# runtests.jl includes this file into Main, where `EQDIR` is already a const
+# that the enclosing top-level block keeps using. Rebinding it to a different
+# string (as this file once did) is undefined behaviour: the old object can be
+# collected while compiled code still points at it, which surfaced as a
+# segfault / a `joinpath(::Vector{LineInfoNode}, ...)` MethodError in the M8
+# testset. Spell REFDIR exactly as the sibling compare_*.jl files do, so any
+# redefinition is with an egal value and therefore harmless.
+const REFDIR = joinpath(@__DIR__, "..", "equivalence", "ref")
 readmat(p) = begin
     raw, _ = readdlm(p, ',', Any; header=true)
     M = Matrix{Float64}(undef, size(raw,1), size(raw,2))

@@ -63,8 +63,9 @@ variables. Both sides read the same generated matrix, via
 | `dist` euclidean/manhattan/maximum | one pass per object pair | O(np^2 nv) | 0.514 / 0.515 / 0.678 s | **0.459 / 0.471 / 0.391 s** |
 | `dist` canberra | as above + a divide per position | O(np^2 nv) | 1.019 s | **0.738 s** |
 | `dist` binary | integer count per object pair | O(np^2 nv) | 4.445 s | **0.686 s** |
-| `hclust` complete/average/mcquitty/ward.D/ward.D2 | cached NN, O(1) per distance, rescan only consumed pointers | O(np^2) measured | 0.018-0.032 s | **0.049-0.061 s** |
-| `hclust` single/centroid/median | same code, but the affected set degenerates to O(np) per merge | O(np^3) measured | 0.007-0.034 s | **1.98-3.40 s** |
+| `hclust` complete/average/mcquitty/ward.D/ward.D2 | port of fastcluster's NN-chain | O(np^2) | 0.017-0.029 s | **0.020-0.026 s** |
+| `hclust` single | port of fastcluster's MST (Rohlf) | O(np^2) | 0.006 s | **0.009 s** |
+| `hclust` centroid/median | cached NN; the affected set degenerates to O(np) per merge | O(np^3) measured | 0.019 / 0.032 s | **3.37-3.42 s** |
 | `cutree` (k or h) | mark consumed children, relabel | O(np) | ~0.002 s | **~0.000 s** |
 
 All checksums agree exactly between R and Julia: the `dist` sum, the `binary`
@@ -75,78 +76,186 @@ the largest: R's implementation is generic over the method table and pays for
 that, while the Julia dispatch is a closed `if` chain specialised to `Float64`
 or `BitMatrix` input.
 
-### `hclust`: what the NN cache bought, and what it did not
+### `hclust`: the fastcluster port (NN-chain and MST)
 
-The first implementation rescanned every active cluster's nearest neighbour at
-every merge, O(np^2) per merge. It now keeps a nearest-neighbour cache indexed
-by node id and settles each distance update in O(1): a cluster other than a
-node's cached partner is provably strictly farther than the cached minimum, and
-the only thing that can be strictly closer is the single new cluster, which is
-then the unique minimum. Only nodes whose partner was consumed by the merge need
-a rescan.
+Six of the eight methods -- `single`, `complete`, `average`, `mcquitty`,
+`ward.D`, `ward.D2` -- are now line-by-line ports of the fastcluster 1.3.0
+routines R's `fastcluster::hclust` dispatches them to: `NN_chain_core`
+(Murtagh's nearest-neighbour chain) for the five reducible Lance-Williams
+methods, `MST_linkage_core` (Rohlf) for `single`, and the R glue's
+`generate_R_dendrogram<false>` + `order_nodes`. `centroid` and `median` go
+through fastcluster's `generic_linkage` and stay on the NN-cache code described
+below.
 
-That is worth ~60x for five of the eight methods (0.068 s versus 3.5 s at
-np=2000), and it is verified rather than assumed: `test/runtests.jl` pins the
-cached implementation against a deliberately naive O(np^3) rebuild-everything
-reference over both continuous and tie-heavy input.
+The port replicates the *process*, not just the output, because on tied
+distances the output is a function of the process:
 
-It is **not** the asymptotic O(np^2) the target calls for, and the reason is
-specific enough to name. The affected set is the nodes whose nearest neighbour
-is one of the two clusters being merged, and its size depends on the in-degree
-of the merged cluster in the nearest-neighbour graph. For complete, average,
-mcquitty and the two Wards that in-degree stays small (measured mean ~6-8
-nodes per merge at np=1200), so the rescan total is sub-quadratic. For single,
-centroid and median the newly merged cluster becomes the nearest neighbour of a
-large fraction of the remaining clusters -- measured means of 336, 598 and 598
-at np=1200, i.e. a constant *fraction* of the active set -- so the rescan total
-is quadratic in np and the pass stays cubic. Measured doubling ratios confirm
-it: ~7.5-11.5x per doubling of np for those three methods, against ~4-5x for
-the others.
+- **Same numbers.** Indices are fastcluster's 0-based node numbers; the active
+  set is its `doubly_linked_list` (`succ[i] == 0` marks inactive, the smaller
+  index of each merged pair is removed, the larger survives); the working
+  matrix is R's condensed `dist` layout addressed by the same `D_(r, c)` offset.
+- **Same tie rule.** Every scan is fastcluster's strict `<` in its order:
+  starting a chain scans from the first active node; extending it scans
+  `[start, idx2)` and then `(idx2, N)` with the previous chain element as the
+  incumbent minimum, so a tie keeps the previous element. After a merge the
+  chain resumes three links back rather than restarting.
+- **Same arithmetic.** The `f_*` update expressions keep fastcluster's operand
+  order (`s*a + t*b` with `s = n1/(n1+n2)`; Ward's
+  `((v+s)*a - v*c + (v+t)*b)/(s+t+v)`; `(a+b)*0.5`; complete's
+  `b < a ? a : b`). The installed `fastcluster.so` contains no fused
+  multiply-add instructions (checked with `otool -tv`), and Julia does not
+  contract without `@fastmath`/`muladd`, so heights agree **bitwise**, which
+  is what keeps later tie decisions in step. `ward.D2` squares on input and
+  takes the square root *before* the stable sort, as fastcluster does.
+- **Same post-processing.** `std::stable_sort` by height with `<` (Julia's
+  `isless` would order `-0.0` before `0.0`), union-find relabelling, the
+  smaller internal id first in each row, and `order` from the node sizes.
 
-Closing this properly needs the Müllner NN-chain that fastcluster actually
-uses, which restructures the merge order rather than just the bookkeeping. That
-is still open, and it is now the only M3 performance item. It is worth doing
-selectively: WGCNA calls `hclust` with `method = "average"` throughout
-`blockwiseModules` and `hierarchicalConsensusModules`, which is one of the five
-fast methods, so the common WGCNA path is no longer the bottleneck.
+Memory is one condensed copy of the upper triangle, `n(n-1)/2` doubles,
+filled with a blocked transpose; `single` reads `d` in place and allocates
+O(n). The previous implementation kept a full `n x n` working copy, so peak
+extra memory halves (`@allocated` at np=10,000: 382.7 MB, i.e. the 381.4 MiB
+condensed array plus O(n)).
 
-### Known fidelity gap: tie-breaking on exact distance collisions
+#### Prediction, then measurement (WGCNA's case: `average` on 1 - TOM)
 
-On input with no exact distance ties, this port matches `fastcluster::hclust`
-exactly -- every merge, height, dendrogram order and `cutree` partition, across
-all eight methods and all equivalence fixtures.
+Predicted before timing the port: each chain extension scans the active set,
+~2-3 extensions per merge amortised, plus one O(m) update pass per merge, so
+~(2.5 + 1) n^2/2 distance reads -- 1.75e8 at n = 10,000. Half of those walk a
+column of the row-major condensed matrix (one cache line per element, stride
+shrinking by 8 bytes per step), so once the array leaves cache the pass should
+be latency-bound. Prediction: **0.03-0.10 s at 2,000, 0.3-0.9 s at 5,000,
+1.5-3.5 s at 10,000**, i.e. about fastcluster's own time, since it is the
+same algorithm with the same access pattern.
 
-On tie-heavy input it does not, and the gap is real rather than an artefact of
-the fixtures. WGCNA calls `fastcluster::hclust`, and a 250-case x 8-method
-tie-heavy corpus showed:
+Measured on the `wgcna_bench` data (600 samples, signed adjacency power 12,
+signed TOM, `1 - TOM` computed by R and read by both sides, so both cluster
+the identical matrix). Single thread, best of three, M1 Max:
 
-- the two R implementations disagree with each other -- `stats::hclust` is not a
-  stand-in for `fastcluster::hclust` on ties;
-- this port matches neither one. Match counts against `fastcluster` per method
-  range from 49/250 (single) to 144/250 (ward.D2), and against
-  `stats::hclust` from 56/250 to 144/250.
+| np | R `fastcluster::hclust` | (R `as.dist`) | Julia, previous NN cache | Julia, port | port / R |
+|---|---|---|---|---|---|
+| 2,000 | 0.018 s | 0.027 s | 0.155 s | **0.020 s** | 1.1x |
+| 5,000 | 0.122 s | 0.370 s | 3.52 s | **0.145 s** | 1.2x |
+| 10,000 | 0.724 s | 1.429 s | 179 s | **0.797 s** | 1.1x |
 
-So the port picks a legal minimum that is not fastcluster's. The cause is the
-tie-break rule, not the arithmetic: where several pairs share the minimum
-distance, `fastcluster` picks one deterministically, and that choice depends on
-its internal nearest-neighbour bookkeeping, which is C we do not have. Attempts
-to recover the rule empirically (a 250-case corpus and three candidate NN-chain
-traversal models) did not converge.
+The port is within 1.1-1.2x of fastcluster at every size and 225x faster than
+the previous Julia code at 10,000. The "2.2 s" previously quoted for R at
+10,000 is `as.dist` plus `hclust`; the clustering itself is 0.72 s. The
+Julia time includes the O(n^2) finiteness check and the condensed copy, which
+R pays in `as.dist` instead.
 
-The per-node tie-break here is "lowest node id wins", matching the rule the
-global merge selection already used. It was chosen over the earlier physical-slot
-order specifically because node ids survive slot compaction and slot order does
-not, which is what allows a tie to be settled in O(1) instead of forcing a
-rescan.
+The prediction was right about the ratio to fastcluster and too pessimistic in
+absolute terms at 5,000 and 10,000 (measured 2x below the lower bound). The
+column walks cost less than one miss each -- the stride changes slowly enough
+for the hardware prefetcher -- and on module-structured `1 - TOM` the chains
+are short. The previous implementation's 179 s is the NN cache's affected set
+degenerating on this input: `1 - TOM` makes the merged cluster the nearest
+neighbour of many others, the same failure mode documented below for
+centroid/median.
 
-This is recorded rather than hidden: the `ties` fixture is excluded from the
-equivalence gate, and the "hclust tie-breaking" testset in `test/runtests.jl`
-asserts the current behaviour and pins it to
-`test/equivalence/ref/ties_julia_tiebehavior.csv`, so the gap stays visible and
-any future change to it is deliberate. Practically, continuous WGCNA inputs
-rarely contain exact ties -- weighted correlations and squared distances are
-generic reals -- so the common path is unaffected; but for discrete or rounded
-input the cluster assignment can legitimately differ from R's.
+On the generic np = 2,000 Euclidean benchmark (`bench_tree.jl`, table above)
+the five NN-chain methods run at 0.020-0.026 s against R's 0.017-0.029 s, and
+`single` at 0.009 s against 0.006 s (previously 1.98 s, cubic).
+
+### `hclust` centroid/median: what the NN cache bought, and what it did not
+
+`centroid` and `median` keep a nearest-neighbour cache indexed by node id and
+settle each distance update in O(1): a cluster other than a node's cached
+partner is provably strictly farther than the cached minimum, and the only
+thing that can be strictly closer is the single new cluster, which is then the
+unique minimum. Only nodes whose partner was consumed by the merge need a
+rescan. `test/runtests.jl` pins the cache against a deliberately naive O(np^3)
+rebuild-everything reference over both continuous and tie-heavy input.
+
+It is not O(np^2). The affected set is the nodes whose nearest neighbour is
+one of the two clusters being merged; for centroid and median the newly merged
+cluster becomes the nearest neighbour of a constant *fraction* of the active
+set (measured means of 598 at np=1200), so the rescan total is quadratic in np
+and the pass stays cubic (~7.5-11.5x per doubling). Closing that needs a port
+of fastcluster's `generic_linkage` (a binary min-heap over the nearest-neighbour
+candidates), which is also what would fix their tie behaviour below. WGCNA does
+not use either method.
+
+### Exactness of the port, including ties
+
+The six ported methods match `fastcluster::hclust` exactly -- merge matrix,
+order, and heights compared with `===` -- on everything tried:
+
+| corpus | inputs | per method | all six methods |
+|---|---|---|---|
+| gate, tie-heavy (`hcties`, in `ref/`) | int 1-3, int 1-10, k/100, 1-D grid, 2-D grid (sqrt), 3-D Manhattan grid, signed zeros; n = 5-1000 | 84 / 84 | 504 / 504 |
+| gate, continuous (`hcties`) | x/(2^31-1); n = 12, 100, 2000 | 3 / 3 | 18 / 18 |
+| large (scratch, `large` profile) | continuous n = 2000, 5000; int 1-10 and k/100 at n = 5000; 2-D grid and int 1-3 at n = 2000 | 6 / 6 | 36 / 36 |
+| `ties` fixture (`compare_tree.jl`, now gated) | the M3 1-D grid matrix: merge/height/order/cutree k,h, plus Euclidean average | all | 50 / 50 cases |
+| `1 - TOM`, wgcna_bench | 600 samples, np = 2000, 5000, 10000 (`average`) | 3 / 3 | -- |
+
+`generate_hclust_ties.R` builds every input from a closed-form function of the
+Park-Miller stream (exact in doubles), so `hcties.jl` rebuilds them bit for bit
+in Julia -- checked against a published probe of hex values per case -- and only
+the outputs are stored (1.7 MB). One R pitfall surfaced on the way: R's
+byte-code compiler pools constants by `identical()`, which equates `-0` and
+`0`, so a literal `c(-0, 0, ...)` inside a compiled function silently becomes
+`c(-0, -0, ...)`; the generator makes its `-0` at run time.
+
+Downstream, `cutreeDynamic(hc; distM = 1 - TOM, deepSplit = 2,
+minClusterSize = 30, pamRespectsDendro = false)` gives **identical labels** to
+R at np = 2,000 / 5,000 / 10,000 (15 / 18 / 21 modules), both on R's `1 - TOM`
+and end to end through Julia's own adjacency/TOM (`wgcna_bench/run.jl`).
+
+#### Mutation testing
+
+Each mutant is one textual change to `src/hclust.jl`, scored by how many of the
+522 gated corpus cases (87 inputs x 6 methods) it fails; the `ties` fixture
+(6 methods) and the 36 large cases are shown alongside.
+
+| mutant | gate corpus | `ties` fixture | large |
+|---|---|---|---|
+| chain-scan tie rule `<` -> `<=` | 334 / 522 | 5 / 6 | 20 / 36 |
+| chain-start scan tie rule `<` -> `<=` | 332 / 522 | 5 / 6 | 20 / 36 |
+| chain scan order swapped (above idx2 first) | 204 / 522 | 0 / 6 | 20 / 36 |
+| chain restarted after every merge instead of resumed | 1 / 522 | 0 / 6 | 0 / 36 |
+| average `t = 1 - s` | 65 / 522 | 0 / 6 | 6 / 36 |
+| average as `(n1*a + n2*b)/(n1 + n2)` | 73 / 522 | 0 / 6 | 6 / 36 |
+| Ward terms reordered (`+ (v+t)b` before `- vc`) | 125 / 522 | 0 / 6 | 12 / 36 |
+| complete as `max(a, b)` | 2 / 522 | 0 / 6 | 0 / 36 |
+| cluster sizes not accumulated | 252 / 522 | 3 / 6 | 18 / 36 |
+| Ward `v = 1` | 168 / 522 | 2 / 6 | 12 / 36 |
+| MST tie rule `<` -> `<=` | 72 / 522 | 1 / 6 | 4 / 36 |
+| stable sort skipped | 402 / 522 | 6 / 6 | 33 / 36 |
+| sort ties anti-stable | 452 / 522 | 6 / 6 | 24 / 36 |
+| sort by `isless` (`-0.0 < 0.0`) | 15 / 522 | 0 / 6 | 0 / 36 |
+| `ward.D2` square root after the sort | 1 / 522 | 0 / 6 | 1 / 36 |
+| union-find skipped | 522 / 522 | 6 / 6 | 36 / 36 |
+| merge pair order reversed | 522 / 522 | 6 / 6 | 36 / 36 |
+| `order_nodes` children swapped | 522 / 522 | 6 / 6 | 36 / 36 |
+
+All 18 are killed by the gate. Three needed targeted cases: chain restart and
+the late square root first survived all 85 generic inputs, so a seed search
+(port vs. mutant, Julia only) found one input each (`int3`, n = 50 and `grid2d`,
+n = 12), which were added to the R corpus and on which the port then had to
+agree with fastcluster (it does -- confirming that fastcluster resumes the chain
+and roots before sorting, and that both matter). `complete`-as-`max` and the
+`isless` sort are caught only by the signed-zero inputs, which exist for that
+reason. One candidate was dropped as an equivalent mutant: renormalising the
+average update by `(s + t)` is the identity, since `p/(p+q) + q/(p+q)` rounds
+to exactly 1.0 for every `p, q <= 2000` (checked exhaustively). Swapping the
+two products in `s*a + t*b` is likewise equivalent (IEEE addition commutes) and
+was not run.
+
+### Remaining fidelity gap: centroid/median on exact ties
+
+On tie-free input `centroid` and `median` match fastcluster's merges and order,
+with heights equal to rounding (their update arithmetic is not fastcluster's
+operand order). On tied input they pick a legal minimum -- lowest node id --
+that is not necessarily the one fastcluster's `generic_linkage` picks: in the
+gate corpus run with all eight methods (`gateall` profile) they match fastcluster
+exactly on 12 / 84 and 20 / 84 tie-heavy inputs, and on the `ties` fixture 3 of
+16 cases match. The `ties` fixture therefore stays ungated for these two
+methods only; `compare_tree.jl` reports them under a separate MATCH/DIFF tally,
+and the "hclust tie-breaking" testset pins their current output to
+`test/equivalence/ref/ties_julia_tiebehavior.csv` (now centroid/median rows
+only). Porting `generic_linkage` is the fix. WGCNA calls `hclust` with
+`average` throughout, so its path is unaffected.
 
 ## M4: `cutreeDynamicTree` / `cutreeDynamic(method = "hybrid")`
 
@@ -324,8 +433,8 @@ Reproduce: `Rscript test/benchmark/bench_modulecolor.R <p> <nmod>` then
 | ~~`adjacency` from a dense cor~~ | ~~O(p^2) elementwise~~ | **measured M2**; bandwidth to p=10^4 is 800 MB |
 | ~~`TOMsimilarity` (dense)~~ | ~~O(p^3) via matrix products~~ | **measured M2**; p=10^4 -> ~3.3e11 flop |
 | ~~`dist`~~ | ~~O(p^2 n)~~ | **measured M3**; Julia at or ahead of R |
-| `hclust` (5 of 8 methods) | ~~O(p^3)~~ -> **O(p^2) measured** | **measured M3**; within 2-3x of R |
-| `hclust` (single/centroid/median) | O(p^3) as built | **measured M3**; affected set degenerates, see note above |
+| `hclust` (6 of 8 methods) | ~~O(p^3)~~ -> **O(p^2), fastcluster port** | **measured M3**; within 1.5x of fastcluster, exact incl. ties |
+| `hclust` (centroid/median) | O(p^3) as built | **measured M3**; affected set degenerates, see note above |
 | `cutree` | O(p) | **measured M3**; negligible next to `hclust` |
 | ~~`cutreeDynamicTree`~~ | ~~O(p)~~ -> **O(p log p) deep** | **measured M4**; ~20x R, linear in practice |
 | ~~`cutreeHybrid`~~ | ~~O(p log p) + PAM O(p^2)~~ -> **O(p^2)** | **measured M4**; ~6x R, quadratic |

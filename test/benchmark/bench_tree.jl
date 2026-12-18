@@ -50,8 +50,13 @@ iu = [i < j for i in 1:np, j in 1:np]
 @printf("  dist sum(checksum)     : %.10e\n", sum(D[iu]))
 @printf("  binary sum(checksum)   : %.10e\n", sum(Db[iu]))
 
-# Warm up each method so the first entry does not absorb compilation.
-hclust(view(D, 1:min(20, np), 1:min(20, np)); method = "single")
+# Warm up each method so the first entry does not absorb compilation. The
+# fastcluster-ported methods specialise per method (and on the matrix type, so
+# the warm-up uses a plain Matrix like `D`, not a view).
+for m in ["single", "complete", "average", "mcquitty",
+          "ward.D", "centroid", "median", "ward.D2"]
+    hclust(D[1:min(20, np), 1:min(20, np)]; method = m)
+end
 
 for m in ["single", "complete", "average", "mcquitty",
           "ward.D", "centroid", "median", "ward.D2"]

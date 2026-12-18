@@ -1,6 +1,8 @@
 using WGCNA
 using DelimitedFiles
-const REFDIR = joinpath(@__DIR__, "ref")
+# Same spelling as the sibling compare_*.jl files: runtests.jl includes them all
+# into Main, and a const rebound to a non-egal value is undefined behaviour.
+const REFDIR = joinpath(@__DIR__, "..", "equivalence", "ref")
 function readmat(p)
     raw, _ = readdlm(p, ',', Any; header=true)
     M = Matrix{Float64}(undef, size(raw,1), size(raw,2))

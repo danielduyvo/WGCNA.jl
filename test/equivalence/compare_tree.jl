@@ -8,16 +8,16 @@ include("harness.jl")
 using .EquivHarness
 
 const FIXTURES = ["dense", "na", "zerovar", "outliers", "tiny", "wide", "ties"]
-# `ties` is reported but not gated. Its clustering input is published by R and
-# both sides cluster that identical matrix, so any difference in the output is
-# attributable purely to tie-breaking on exact distance collisions -- which
-# fastcluster does not share with stats::hclust, and which this port matches
-# neither of. Rather than skip the fixture, the cases run and print as
-# MATCH/DIFF under a separate tally, so the gap is visible in this report and
-# its per-method extent is readable, without failing the comparison. See
+# `ties` clusters a published matrix full of exact distance collisions, so it
+# tests tie-breaking alone. single/complete/average/mcquitty/ward.D/ward.D2 are
+# ports of fastcluster's NN-chain/MST code and are gated on it. centroid and
+# median (fastcluster's generic_linkage, not ported) are reported but not
+# gated: their cases print as MATCH/DIFF under a separate tally, so the
+# remaining gap stays visible without failing the comparison. See
 # docs/estimates.md and the "hclust tie-breaking" testset in test/runtests.jl,
-# which pins the current behaviour so it cannot drift unnoticed.
+# which pins their current behaviour so it cannot drift unnoticed.
 const UNGATED = Set(["ties"])
+const UNGATED_METHODS = Set(["centroid", "median"])
 const METHODS = ["single", "complete", "average", "mcquitty",
                  "ward.D", "centroid", "median", "ward.D2"]
 const METRICS = ["euclidean", "manhattan", "binary", "maximum", "canberra"]
@@ -119,9 +119,9 @@ for fx in FIXTURES
     # hclust / cutree on the shared linkage input
     Din = linkage_input(fx)
     if Din !== nothing
-        g = !(fx in UNGATED)
         np = size(Din, 1)
         for mth in METHODS
+            g = !(fx in UNGATED && mth in UNGATED_METHODS)
             hc = hclust(Din; method=mth)
             B = loadref(fx, "hclust_$(mth)_merge")
             B === nothing && continue
@@ -149,7 +149,7 @@ for fx in FIXTURES
     if complete
         De = dist(sub; metric="euclidean")
         hce = hclust(De; method="average")
-        g = !(fx in UNGATED)
+        g = true   # average is a fastcluster port: gated on every fixture
         B = loadref(fx, "hclust_euclid_average_height")
         B === nothing || report(fx, "hclust_euclid_average_height", hce.height, B; gated=g)
         B = loadref(fx, "hclust_euclid_average_order")
@@ -163,7 +163,8 @@ println()
 @printf("tree equivalence: %d passed, %d failed (rtol %.0e, atol %.0e)\n",
         npass, nfail, EquivHarness.RTOL, EquivHarness.ATOL)
 if !isempty(UNGATED)
-    @printf("ungated %s: %d match, %d differ (known fastcluster tie divergence, not a failure)\n",
-            join(sort(collect(UNGATED)), ","), nmatch, ndiff)
+    @printf("ungated %s x %s: %d match, %d differ (known fastcluster tie divergence, not a failure)\n",
+            join(sort(collect(UNGATED)), ","), join(sort(collect(UNGATED_METHODS)), ","),
+            nmatch, ndiff)
 end
 exit(nfail == 0 ? 0 : 1)

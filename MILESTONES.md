@@ -61,14 +61,14 @@ work that needs M10 consensus infrastructure:
 | M0 | Scaffolding, RNG, quantiles, equivalence harness, fixtures | done | — |
 | M1 | `cor`, `bicor` | done | 23 |
 | M2 | `adjacency`, `TOMsimilarity`, `TOMdist` | done | 101 |
-| M3 | `dist`, `hclust`, `cutree` | done | 411 gated + 66 ungated |
+| M3 | `dist`, `hclust`, `cutree` | done | 461 gated + 16 ungated, + 522 tie-corpus |
 | M4 | `cutreeDynamicTree`, `cutreeDynamic(method="hybrid")` | done | 840 tree + 1035 hybrid |
 | M5 | module labels/colors/eigengenes/multiData | **in progress** (label + eigengene slice) | 62 |
 | M6 | eigengene comparison and branch ordering | in progress (consensus + branchEigengene) | 13 |
 | M7 | p-values, trait screening, prediction | done (simplified) | 15 |
 | M8 | hub genes, connectivity, soft threshold, network export | in progress (slice 1: connectivity + kME + fromSimilarity; worktree m8) | 14 |
 | M6+ | *see "Roadmap to a full port"* | not started | — |
-Full suite: **5765 assertions passing** via `Pkg.test()`.
+Full suite: **7998 assertions passing** via `Pkg.test()` (the in-suite tree oracle now also checks the `cut_k` references, which a zero-length `labels` count had skipped).
 
 Every file in `test/equivalence/ref/` is either referenced by a manifest or read
 by a comparator or test — no orphans.
@@ -114,42 +114,48 @@ matrix, so both sides cluster *identical* distances — R's `runif` stream is no
 reproducible in Julia, and pretending otherwise would make the comparison
 meaningless.
 
-An NN-cache optimization was applied and is written up in `docs/estimates.md`,
-including what it did *not* buy.
+**hclust is a port of fastcluster's own algorithms for six of the eight
+methods.** `single` (Rohlf's MST), `complete`, `average`, `mcquitty`, `ward.D`
+and `ward.D2` (Murtagh's NN-chain) are line-by-line ports of fastcluster
+1.3.0's `MST_linkage_core` / `NN_chain_core` and its R glue
+(`generate_R_dendrogram`, `order_nodes`): same 0-based node numbers, active
+list and condensed layout, the same strict-`<` scans in the same order (which
+is fastcluster's tie rule), the same Lance-Williams operand order, and the same
+stable sort / union-find / merge-sign post-processing. Exactness on ties comes
+from replicating that process, and heights agree bitwise. Cost is O(n^2) with
+one condensed `n(n-1)/2` working copy (none for `single`): `average` on
+`1 - TOM` at 10,000 objects takes 0.80 s against fastcluster's 0.72 s, down
+from 179 s with the previous NN-cache code. `centroid` and `median`
+(fastcluster's `generic_linkage`) still use that NN cache. Details, the
+prediction-vs-measurement table and the mutation counts are in
+`docs/estimates.md`.
 
-**Known divergence — tie-breaking.** WGCNA R calls `fastcluster::hclust`, not
-`stats::hclust`; on exact distance collisions the two R implementations disagree
-with each other, and this port matches neither. A 250-case × 8-method tie-heavy
-corpus established this. Every tie-free fixture matches exactly.
+**Tie corpus.** `generate_hclust_ties.R` clusters 87 closed-form inputs
+(integer, k/100, grid-metric, signed-zero and continuous kinds, n = 5-2000)
+with fastcluster and stores merge, hex height and order; `hcties.jl` rebuilds
+the inputs bit for bit (checked against a published value probe) and
+`runtests.jl` requires all 522 (input, method) cases to match exactly, with a
+coverage floor. `compare_hcties.jl` prints the same report, and reads the
+`large` (n = 2000/5000) and `gateall` (all eight methods) profiles from a
+scratch directory. All 18 mutants of the port are killed by the gate; two of
+them only by targeted inputs found by a seed search.
 
-This gap is pinned rather than forgotten, in two places that check different
-things. `test/runtests.jl` has an `hclust tie-breaking (known divergence from
-fastcluster)` testset that asserts structural validity and pins the current tie
-order in a snapshot (`ties_julia_tiebehavior.csv`), so the behavior cannot drift
-unnoticed. `compare_tree.jl` runs the fixture's 66 `hclust_*`/`cutree_*` cases
-and reports them as `MATCH`/`DIFF` under a separate tally that cannot fail the
-run, so the gap's per-method extent is readable in the report instead of being
-silently skipped.
+**Remaining divergence — centroid/median tie-breaking.** On exact distance
+collisions the NN cache picks a legal minimum (lowest node id) that need not be
+the pair fastcluster's `generic_linkage` picks. The `ties` fixture is gated for
+the six ported methods and reported but not gated for these two:
+`compare_tree.jl` prints their 16 cases under a separate MATCH/DIFF tally, and
+the `hclust tie-breaking` testset in `test/runtests.jl` pins their current
+output in `ties_julia_tiebehavior.csv`, so it cannot drift unnoticed.
 
-Because the clustering input is published by R and both sides cluster that
-identical matrix, every difference is attributable purely to tie-breaking. The
-divergence is real but method-dependent, and narrower than "hclust does not
-match":
-
-| method | match | differ |
+| method | `ties` fixture | tie-heavy gate inputs matching fastcluster exactly |
 |---|---|---|
-| `complete`, `average`, `mcquitty`, `ward.D`, `ward.D2` | 8 each | 0 |
-| `single` | 1 | 6 |
-| `centroid` | 2 | 6 |
-| `median` | 1 | 7 |
-| `average` on the real 40×12 fixture | 2 | 1 |
+| `single`, `complete`, `average`, `mcquitty`, `ward.D`, `ward.D2` | gated, all pass | 84 / 84 each |
+| `centroid` | 2 match, 6 differ (ungated) | 12 / 84 |
+| `median` | 1 match, 7 differ (ungated) | 20 / 84 |
 
-The failing component is almost always the *merge* structure rather than the
-heights: `centroid` matches every height within tolerance while 10 of 22 merge
-entries differ, and only `median` shows a real height difference (max abs 0.5).
-`single` is the mirror image — heights match exactly while 15 of 22 merge entries
-differ. A future parity fix will change the snapshot deliberately, which is the
-signal to revisit the gate.
+On tie-free input centroid/median match fastcluster's merges and order, with
+heights equal to rounding. WGCNA uses `average`, so its path is exact.
 
 ### M4 — `cutreeDynamicTree` / `cutreeDynamic(method = "hybrid")`
 
@@ -424,7 +430,9 @@ Remaining M5 surface after B1/B2: `removeGreyME`, `orderMEs`,
 Rscript test/equivalence/generate_fixtures.R        # only if ref/ is absent
 Rscript test/equivalence/generate_modulecolor.R
 julia --project=. test/equivalence/compare_modulecolor.jl   # 52 passed, 0 failed
-julia --project=. -e 'using Pkg; Pkg.test()'                # 5765/5765
+Rscript test/equivalence/generate_hclust_ties.R     # only if ref/hcties_* is absent
+julia --project=. test/equivalence/compare_hcties.jl        # 522 gated cases, 0 failed
+julia --project=. -e 'using Pkg; Pkg.test()'                # 7998/7998
 ```
 
 `Rscript test/equivalence/generate_colors.R > src/stdcolors.jl` regenerates the
@@ -586,8 +594,11 @@ showing the same information? For a Julia port the latter is usually right.
 
 ### Cross-cutting, not milestones
 
-- **The fastcluster tie gap (M3).** Currently accepted and pinned. Attempt it
-  alongside M11, which is the same tie-sensitive code. Blocks nothing else.
+- **The fastcluster tie gap (M3).** Closed for the six NN-chain/MST methods
+  by porting fastcluster's algorithms. Still open, and pinned, for
+  `centroid`/`median`; the fix is a port of `generic_linkage` (binary heap over
+  nearest-neighbour candidates), which would also make them O(n^2). WGCNA does
+  not use them. Blocks nothing else.
 - **R RNG parity.** Affects M10 and M12. Mitigation is already established:
   R publishes its draws as a reference input.
 - **The `multiData` representation.** Decided in M5, load-bearing for M10.

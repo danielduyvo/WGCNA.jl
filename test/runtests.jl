@@ -11,6 +11,7 @@ const EQDATA = isdir(joinpath(EQDIR, "data"))
 if EQDATA
     include(joinpath(EQDIR, "harness.jl"))
     using .EquivHarness
+    include(joinpath(EQDIR, "hcties.jl"))
     loadref(fx, key) =
         (p = joinpath(EquivHarness.REFDIR, "$(fx)_$(key).csv");
          isfile(p) ? EquivHarness.readmat(p) : nothing)
@@ -365,17 +366,17 @@ end
                 end
                 lpath = joinpath(EquivHarness.REFDIR, "$(fx)_linkage_input.csv")
                 isfile(lpath) || continue
-                # `ties` carries many exact distance collisions. Its *distances*
-                # match the oracle exactly (checked above), but fastcluster's
-                # tie-breaking has not been reproduced, so its hclust output
-                # legitimately differs. Skip it here rather than leaving the
-                # suite red; the gap is pinned explicitly in
-                # "hclust tie-breaking" below and written up in docs/estimates.md.
-                fx == "ties" && continue
                 Din = EquivHarness.readmat(lpath)
                 for mth in TREE_METHODS
+                    # `ties` carries many exact distance collisions. The six
+                    # methods ported from fastcluster's NN-chain/MST code
+                    # reproduce its tie-breaking and are gated on it like any
+                    # other fixture. centroid/median still run the NN-cache
+                    # path, whose tie rule is not fastcluster's; that remaining
+                    # gap is pinned in "hclust tie-breaking" below.
+                    fx == "ties" && mth in ("centroid", "median") && continue
                     hc = hclust(Din; method = mth)
-                    np = length(hc.labels)
+                    np = size(Din, 1)
                     cases = [("merge", Float64.(hc.merge)),
                              ("height", hc.height),
                              ("order", Float64.(hc.order))]
@@ -385,9 +386,12 @@ end
                     end
                     # An h= cut needs non-decreasing heights, exactly as R does;
                     # centroid/median/ward can invert on non-Euclidean input.
-                    if length(unique(hc.height)) >= 3 && issorted(hc.height)
-                        push!(cases, ("cut_h",
-                            cutree(hc; h = 0.5 * (hc.height[2] + hc.height[3]))))
+                    # The cut sits between the 2nd and 3rd *distinct* heights,
+                    # as generate_fixtures.R computes it; with repeated heights
+                    # (the `ties` fixture) height[2]/height[3] would differ.
+                    hs = sort(unique(hc.height))
+                    if length(hs) >= 3 && issorted(hc.height; lt = <)
+                        push!(cases, ("cut_h", cutree(hc; h = 0.5 * (hs[2] + hs[3]))))
                     end
                     for (suffix, got) in cases
                         B = loadref(fx, "hclust_$(mth)_$(suffix)")
@@ -420,19 +424,28 @@ end
         end
     end
 
-    @testset "hclust incremental cache vs naive reference" begin
-        # hclust keeps a nearest-neighbour cache and updates it in O(1) per
+    @testset "hclust vs naive reference" begin
+        # centroid/median keep a nearest-neighbour cache updated in O(1) per
         # distance instead of rescanning every active cluster each merge. This
         # pins that cache against a deliberately naive rebuild-everything
         # implementation, including tie-heavy input where the tie-break rule --
-        # not just the arithmetic -- has to agree.
+        # not just the arithmetic -- has to agree (both use lowest node id).
+        #
+        # The six fastcluster-ported methods break ties fastcluster's way, which
+        # is not the naive rule, so against the naive greedy reference they are
+        # checked on tie-free input only: there NN-chain and MST must find the
+        # same merges as global-minimum agglomeration (reducibility), which is
+        # an independent check of the port. Their tie behaviour is gated
+        # against fastcluster itself in "hclust fastcluster port" below.
         codeof = Dict(m => i for (i, m) in enumerate(WGCNA._HCLUST_METHODS))
+        generic = ("centroid", "median")
         for trial in 1:24, tieheavy in (false, true)
             n = 4 + (trial * 7) % 19
             rng = MersenneTwister(tieheavy ? trial * 31 : trial * 17)
             X = tieheavy ? round.(randn(rng, 6, n) .* 3) ./ 3 : randn(rng, 6, n)
             D = dist(X)
             for mth in sort(collect(keys(codeof)); by = first)
+                tieheavy && !(mth in generic) && continue
                 hc = hclust(D; method = mth)
                 rm, rh = naive_hclust(D, codeof[mth])
                 @test hc.merge == rm
@@ -441,22 +454,111 @@ end
         end
     end
 
-    @testset "hclust tie-breaking (known divergence from fastcluster)" begin
-        # WGCNA_R calls fastcluster::hclust, not stats::hclust. On inputs with
-        # exact distance collisions the two R implementations themselves
-        # disagree, and a 250-case x 8-method tie-heavy corpus showed this port
-        # matching neither one: the traversal picks a legal minimum, but not
-        # the same tied pair fastcluster picks. Continuous WGCNA inputs rarely
-        # contain exact ties, and every tie-free fixture matches fastcluster
-        # exactly -- but this is a real fidelity gap, not a non-issue, so it is
-        # recorded here rather than left as a silently-passing omission.
+    @testset "hclust fastcluster port (tie-heavy corpus vs fastcluster)" begin
+        # generate_hclust_ties.R clusters closed-form dissimilarities (integer,
+        # k/100, sqrt-of-integer grid, signed-zero and continuous kinds; n from
+        # 5 to 2000) with fastcluster::hclust and records merge, height (hex)
+        # and order. hcties.jl rebuilds the same inputs bit for bit, checked
+        # against a published probe, and every ported method must reproduce
+        # fastcluster exactly: merges and order equal, heights bitwise (===).
+        cpath = joinpath(EQDIR, "ref", "hcties_cases.csv")
+        if EQDATA && isfile(cpath)
+            res = HcTies.run(joinpath(EQDIR, "ref"))
+            for r in res
+                @testset "case $(r.case) $(r.kind) n=$(r.n) $(r.method)" begin
+                    @test r.input_ok
+                    @test r.merge_ok
+                    @test r.height_ok
+                    @test r.order_ok
+                end
+            end
+            # Coverage floor: a regeneration that silently dropped cases or
+            # methods must fail, not pass on a smaller corpus.
+            @test length(res) >= 6 * 87
+            @test count(r -> r.kind != "cont", res) >= 6 * 84
+            @test Set(r.method for r in res) ==
+                  Set(["single", "complete", "average", "mcquitty", "ward.D", "ward.D2"])
+            @test maximum(r.n for r in res) >= 2000
+        else
+            @info "skipping fastcluster tie corpus: run generate_hclust_ties.R first"
+        end
+    end
+
+    @testset "hclust fastcluster port (unit behaviour)" begin
+        D = [0.0 1.0 4.0 5.0
+             1.0 0.0 2.0 6.0
+             4.0 2.0 0.0 3.0
+             5.0 6.0 3.0 0.0]
+        # members weight the size-dependent updates (average, Ward) and are
+        # ignored by complete/mcquitty/single, exactly as fastcluster's R glue.
+        for m in ("complete", "mcquitty", "single")
+            @test hclust(D; method = m, members = [3, 1, 1, 2]).height ==
+                  hclust(D; method = m).height
+        end
+        # Values from fastcluster 1.3.0. Unweighted, D({1,2},3) = 3 ties
+        # D(3,4) = 3 and the chain keeps {1,2}+3; with members (3,1,1,2),
+        # D({1,2},3) = 0.75*4 + 0.25*2 = 3.5, so (3,4) merges first. The
+        # heights coincide (14/3 both ways), the trees do not.
+        hu = hclust(D; method = "average")
+        ha = hclust(D; method = "average", members = [3, 1, 1, 2])
+        # members may be any integer AbstractVector; it is copied to a dense
+        # Vector{Float64} (a SparseVector used to reach the core unconverted)
+        for m in ("complete", "average", "mcquitty", "ward.D", "ward.D2")
+            @test hclust(D; method = m, members = 1:4).merge ==
+                  hclust(D; method = m, members = [1, 2, 3, 4]).merge
+        end
+        @test hu.merge == [-1 -2; -3 1; -4 2]
+        @test ha.merge == [-1 -2; -3 -4; 1 2]
+        @test hu.height == ha.height == [1.0, 3.0, 0x1.2aaaaaaaaaaaap+2]
+        # Ward on overflowing finite input: 3 objects overflow to an Inf
+        # height (R returns it too), 4 objects reach Inf - Inf, which
+        # fastcluster's R glue reports via FE_INVALID rather than returning a
+        # NaN-laced tree.
+        big3 = fill(1e308, 3, 3); big3[[1, 5, 9]] .= 0.0
+        @test hclust(big3; method = "ward.D").height == [1e308, Inf]
+        big4 = fill(1e308, 4, 4); big4[[1, 6, 11, 16]] .= 0.0
+        @test_throws ArgumentError hclust(big4; method = "ward.D")
+        @test hclust(big4; method = "average").height == [1e308, 1e308, 1e308]
+        # Signed zeros: fastcluster returns heights [0.0, -0.0, 0.0] here, and
+        # R's cutree(h = 0) accepts them as sorted, giving one cluster.
+        Zs = zeros(4, 4)
+        for (k, (i, j)) in enumerate(((1, 2), (1, 3), (1, 4), (2, 3), (2, 4), (3, 4)))
+            Zs[i, j] = Zs[j, i] = (0.0, -0.0, 0.0, -0.0, 0.0, 0.0)[k]
+        end
+        hz = hclust(Zs; method = "average")
+        @test signbit.(hz.height) == [false, true, false]
+        @test cutree(hz; h = 0.0) == [1, 1, 1, 1]
+        # ...but a NaN height is still "not sorted", as in R
+        hn = WGCNA.HclustResult(copy(hz.merge), [1.0, NaN, 3.0], copy(hz.order),
+                                String[], "average", nothing)
+        @test_throws ArgumentError cutree(hn; h = 3.0)
+        # the condensed copy is the only O(n^2) allocation on the NN-chain path
+        # (n = 1000: the limit is below a full n x n copy, 8 MB, and the single
+        # limit is below one condensed copy, 4 MB.)
+        Dr = dist(randn(MersenneTwister(5), 3, 1000))
+        hclust(Dr; method = "average")
+        @test @allocated(hclust(Dr; method = "average")) < 1.25 * 8 * 1000 * 999 / 2 + 2^20
+        # single reads `d` in place: no O(n^2) working copy at all
+        hclust(Dr; method = "single")
+        @test @allocated(hclust(Dr; method = "single")) < 2^20
+    end
+
+    @testset "hclust tie-breaking (centroid/median: known divergence from fastcluster)" begin
+        # WGCNA_R calls fastcluster::hclust, not stats::hclust. single,
+        # complete, average, mcquitty, ward.D and ward.D2 are line-by-line
+        # ports of fastcluster's NN-chain/MST code and match it on ties too
+        # (gated above). centroid and median go through fastcluster's
+        # generic_linkage, which is not ported: the NN-cache path here picks a
+        # legal minimum among tied pairs, but not the one fastcluster picks
+        # (12/84 and 20/84 tie cases match in the gate corpus run with all
+        # eight methods). Continuous inputs are unaffected, so this is recorded
+        # rather than left as a silently-passing omission.
         lpath = joinpath(EquivHarness.REFDIR, "ties_linkage_input.csv")
         if EQDATA && isfile(lpath)
             Din = EquivHarness.readmat(lpath)
             n = size(Din, 1)
             snap = joinpath(EquivHarness.REFDIR, "ties_julia_tiebehavior.csv")
-            for mth in ["single", "complete", "average", "mcquitty",
-                        "ward.D", "centroid", "median", "ward.D2"]
+            for mth in ["centroid", "median"]
                 hc = hclust(Din; method = mth)
                 @testset "$mth structure" begin
                     # n-1 merges, and the leaves are covered exactly once.
@@ -464,16 +566,10 @@ end
                     @test sort(-vec(hc.merge[hc.merge .< 0])) == collect(1:n)
                     @test length(hc.height) == n - 1
                     @test length(hc.order) == n
-                    # Monotonicity is not guaranteed for centroid/median/ward on
-                    # non-Euclidean input (R warns rather than errors), so only
-                    # the genuinely monotone methods are asserted.
-                    if mth in ("single", "complete", "average", "mcquitty")
-                        @test issorted(hc.height)
-                    end
                 end
                 # Pin the current tie-breaking so it cannot drift unnoticed.
-                # A future fix for fastcluster parity will change this snapshot
-                # on purpose, at which point the skip above should be revisited.
+                # Porting generic_linkage would change this snapshot on purpose,
+                # at which point the centroid/median skip above goes too.
                 if isfile(snap)
                     raw, hdr = readdlm(snap, ',', Any; header = true)
                     cols = vec(String.(hdr[1, :]))

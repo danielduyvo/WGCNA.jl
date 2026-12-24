@@ -1,30 +1,16 @@
-# removePrincipalComponents (M7).
+# removePrincipalComponents (R/votingLinearPredictor.R).
 
-function removePrincipalComponents(x::AbstractMatrix{<:Real}, n::Int)
+"""
+    removePrincipalComponents(x, n)
+
+Residuals of the columns of `x` after regressing out its first `n` left singular
+vectors and an intercept. Missing values are first imputed with [`impute_knn`](@ref).
+"""
+function removePrincipalComponents(x::AbstractMatrix{<:Real}, n::Integer)
     X = Matrix{Float64}(x)
-    nr, nc = size(X)
-    # impute NAs via column means if present (simple fallback; R uses impute.knn)
-    if any(isnan, X)
-        for j in 1:nc
-            col = X[:, j]
-            m = mean([v for v in col if isfinite(v)])
-            for i in 1:nr
-                if isnan(X[i, j]); X[i, j] = m; end
-            end
-        end
-    end
-    # svd, first n components
-    svdres = svd(X)
-    k = min(n, size(svdres.U, 2))
-    PCs = svdres.U[:, 1:k]
-    # regress each column of X on PCs, return residuals
-    # design matrix with intercept
-    Z = hcat(ones(Float64, nr), PCs)
-    res = similar(X)
-    for j in 1:nc
-        y = X[:, j]
-        beta = Z \ y
-        res[:, j] = y - Z * beta
-    end
-    return res
+    1 <= n <= size(X, 1) || throw(ArgumentError("n must be between 1 and the number of rows of x."))
+    any(isnan, X) && (X = permutedims(impute_knn(permutedims(X))))
+    Z = hcat(ones(size(X, 1)), svd(X).U[:, 1:min(n, minimum(size(X)))])
+    B = _lm_coef(Z, X)
+    X - Z * ifelse.(isnan.(B), 0.0, B)
 end

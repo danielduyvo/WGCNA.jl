@@ -155,8 +155,15 @@ function moduleEigengenes(expr::AbstractMatrix{Float64}, colors;
         n = size(datModule, 1)
         p = size(datModule, 2)
 
-        if impute && any(isnan, datModule)
-            throw(ArgumentError("impute=true with missing values is not yet supported (B2)."))
+        # R leaves a single-gene module alone; its SVD then fails into the hub path.
+        if impute && n > 1 && any(isnan, datModule)
+            datModule = try
+                impute_knn(datModule; k=min(10, n - 1))
+            catch err
+                # R's try() turns any imputation failure into the hub fallback.
+                err isa ArgumentError || rethrow()
+                datModule
+            end
         end
 
         # working (possibly scaled) matrix for SVD
@@ -235,15 +242,15 @@ function moduleEigengenes(expr::AbstractMatrix{Float64}, colors;
                     isHub[i] = true
                     isPC[i] = false
                     weights = kIM .* alignSign
-                    s = sum(weights)
+                    s = sum(kIM)      # not sum(weights): R normalizes before signs apply
                     if s == 0
-                        pc = zeros(Float64, p)
+                        pc = fill(NaN, p)
                     else
                         pcxMat = scaledSG .* reshape(weights, 1, :)
                         pc = Vector{Float64}(undef, p)
                         for r in 1:p
                             vals = [pcxMat[r, c] for c in 1:size(pcxMat, 2) if isfinite(pcxMat[r, c])]
-                            pc[r] = isempty(vals) ? 0.0 : (sum(vals) / length(vals)) / s
+                            pc[r] = isempty(vals) ? NaN : (sum(vals) / length(vals)) / s
                         end
                     end
 

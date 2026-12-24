@@ -1,86 +1,74 @@
-# qvalue (M7).
+# qvalue (R/qvalue.R): Storey q-values as modified for WGCNA.
 
-function qvalue(p::AbstractVector{<:Real}; lambda=collect(0.0:0.05:0.90),
-                pi0_method::AbstractString="smoother", fdr_level=nothing,
-                robust::Bool=false, smooth_df::Real=3,
-                smooth_log_pi0::Bool=false)
-    pp = Float64.(p)
-    m = length(pp)
-    any(x -> x < 0 || x > 1, pp) && throw(ArgumentError("p-values not in valid range."))
-    lamb = Float64.(lambda)
-    if length(lamb) > 1 && length(lamb) < 4
+"""
+    qvalue(p; lambda=[0.05i for i in 0:18], pi0_method="smoother", fdr_level=nothing, robust=false,
+           smooth_df=3, smooth_log_pi0=false, rng=54321)
+
+Returns a NamedTuple `(pi0, qvalues, pvalues, lambda)`, plus `fdr_level` and
+`significant` when `fdr_level` is given. `pi0_method="bootstrap"` resamples from
+`rng`, a seed or an [`RRNG`](@ref); R uses its global stream, so
+`set.seed(s); qvalue(p, pi0.method="bootstrap")` corresponds to `rng=s`.
+
+The default `lambda` is a vector of products, not a range, because R's `seq` computes it that way:
+`3 * 0.05` exceeds `0.15`, which decides whether p-values equal to 0.15 are counted.
+"""
+function qvalue(p::AbstractVector{<:Real}; lambda=[0.05i for i in 0:18], pi0_method::AbstractString="smoother",
+                fdr_level=nothing, robust::Bool=false, smooth_df::Real=3,
+                smooth_log_pi0::Bool=false, rng::Union{Integer,RRNG}=54321)
+    pv = Float64.(p)
+    m = length(pv)
+    m == 0 && throw(ArgumentError("p is empty."))
+    all(x -> 0 <= x <= 1, pv) || throw(ArgumentError("p-values not in valid range."))
+    lam = Float64.(vec(collect(lambda)))
+    1 < length(lam) < 4 &&
         throw(ArgumentError("If length of lambda greater than 1, you need at least 4 values."))
-    end
-    if length(lamb) > 1 && (minimum(lamb) < 0 || maximum(lamb) >= 1)
-        throw(ArgumentError("Lambda must be within [0, 1)."))
-    end
+    all(l -> 0 <= l < 1, lam) || throw(ArgumentError("Lambda must be within [0, 1)."))
 
-    if length(lamb) == 1
-        lam = lamb[1]
-        (lam < 0 || lam >= 1) && throw(ArgumentError("Lambda must be within [0, 1)."))
-        pi0 = mean(pp .>= lam) / (1 - lam)
-        pi0 = min(pi0, 1.0)
-    else
-        pi0v = [mean(pp .>= l) / (1 - l) for l in lamb]
-        if pi0_method == "smoother"
-            if smooth_log_pi0
-                pi0v = log.(pi0v)
-            end
-            # Approximate smooth.spline with a cubic polynomial fit (degree 3).
-            # Divergence: R uses smooth.spline(df=smooth_df); this is a coarse
-            # approximation and will not match R's pi0 exactly.
-            A = hcat(ones(length(lamb)), lamb, lamb.^2, lamb.^3)
-            coef = A \ pi0v
-            pi0 = coef[1] + coef[2]*maximum(lamb) + coef[3]*maximum(lamb)^2 + coef[4]*maximum(lamb)^3
-            if smooth_log_pi0
-                pi0 = exp(pi0)
-            end
-            pi0 = min(pi0, 1.0)
-        elseif pi0_method == "bootstrap"
-            minpi0 = minimum(pi0v)
-            mse = zeros(length(lamb))
-            for _ in 1:100
-                pboot = [pp[rand(1:m)] for _ in 1:m]
-                pi0boot = [mean(pboot .>= l) / (1 - l) for l in lamb]
-                mse .+= (pi0boot .- minpi0).^2
-            end
-            pi0 = minimum(pi0v[mse .== minimum(mse)])
-            pi0 = min(pi0, 1.0)
-        else
-            throw(ArgumentError("pi0.method must be 'smoother' or 'bootstrap'."))
+    pi0s = [count(>=(l), pv) / m / (1 - l) for l in lam]
+    if length(lam) == 1
+        pi0 = pi0s[1]
+    elseif pi0_method == "smoother"
+        smooth_log_pi0 && (pi0s = log.(pi0s))
+        pi0 = _smooth_spline(lam, pi0s, smooth_df)(maximum(lam))
+        smooth_log_pi0 && (pi0 = exp(pi0))
+    elseif pi0_method == "bootstrap"
+        r = _as_rrng(rng)
+        lowest = minimum(pi0s)
+        mse = zeros(length(lam))
+        for _ in 1:100
+            boot = pv[r_sample(r, m, m; replace=true)]
+            # Strictly greater here, unlike the estimate above: R does the same.
+            mse .+= [(count(>(l), boot) / m / (1 - l) - lowest)^2 for l in lam]
         end
-    end
-    if pi0 <= 0
-        throw(ArgumentError("The estimated pi0 <= 0."))
-    end
-    if fdr_level !== nothing && (fdr_level <= 0 || fdr_level > 1)
-        throw(ArgumentError("fdr.level must be within (0, 1]."))
-    end
-
-    u = sortperm(pp)
-    # qvalue.rank
-    fc = pp  # values
-    # compute ranks as cumulative counts
-    sortedp = sort(pp)
-    # number of observations <= each p
-    ranks = [searchsortedlast(sortedp, pp[i]) for i in 1:m]
-    # Actually R's qvalue.rank returns count of observations <= x (with ties handled by cumsum of tabulate)
-    # The above searchsortedlast gives last index = count <= x, matches for ties? searchsortedlast returns last position, = count <=. Good.
-    v = Float64.(ranks)
-
-    qvals = pi0 .* m .* pp ./ v
-    if robust
-        qvals = pi0 .* m .* pp ./ (v .* (1 .- (1 .- pp).^m))
-    end
-    qvals[u[m]] = min(qvals[u[m]], 1.0)
-    for i in (m-1):-1:1
-        qvals[u[i]] = min(qvals[u[i]], qvals[u[i+1]], 1.0)
-    end
-
-    if fdr_level !== nothing
-        return (pi0=pi0, qvalues=qvals, pvalues=pp, fdr_level=fdr_level,
-                significant=(qvals .<= fdr_level), lambda=lamb)
+        pi0 = minimum(pi0s[mse .== minimum(mse)])
     else
-        return (pi0=pi0, qvalues=qvals, pvalues=pp, lambda=lamb)
+        throw(ArgumentError("pi0_method must be 'smoother' or 'bootstrap'."))
     end
+    pi0 = min(pi0, 1.0)
+    pi0 > 0 || throw(ArgumentError("The estimated pi0 <= 0. Check that you have valid p-values or use another lambda method."))
+    fdr_level === nothing || 0 < fdr_level <= 1 ||
+        throw(ArgumentError("fdr_level must be within (0, 1]."))
+
+    u = sortperm(pv)
+    # Number of p-values <= each one. R ranks through factor(), which treats values
+    # agreeing to 15 significant digits as equal.
+    lab = [@sprintf("%.15g", x) for x in pv]
+    v = Vector{Int}(undef, m)
+    i = 1
+    while i <= m
+        j = i
+        while j < m && lab[u[j + 1]] == lab[u[i]]
+            j += 1
+        end
+        v[u[i:j]] .= j
+        i = j + 1
+    end
+    q = robust ? pi0 .* m .* pv ./ (v .* (1 .- (1 .- pv) .^ m)) : pi0 .* m .* pv ./ v
+    q[u[m]] = min(q[u[m]], 1.0)
+    for i in (m - 1):-1:1
+        q[u[i]] = min(q[u[i]], q[u[i + 1]], 1.0)
+    end
+    out = (pi0=pi0, qvalues=q, pvalues=pv, lambda=lam)
+    fdr_level === nothing ? out :
+        merge(out, (fdr_level=fdr_level, significant=q .<= fdr_level))
 end

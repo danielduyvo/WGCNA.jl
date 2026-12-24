@@ -1,31 +1,12 @@
 # corAndPvalue / bicorAndPvalue (M7).
 
-using SpecialFunctions: beta_inc
-
+# Student-t distribution function. The smaller tail is computed directly, so tiny
+# p-values keep full relative precision.
 function _pt_cdf(t::Real, df::Real; lower_tail::Bool=true)
-    if !isfinite(df) || df <= 0
-        return NaN
-    end
-    if t == Inf
-        return lower_tail ? 1.0 : 0.0
-    elseif t == -Inf
-        return lower_tail ? 0.0 : 1.0
-    end
-    if df <= 0
-        return NaN
-    end
-    if t == 0
-        p = 0.5
-    else
-        x = df / (df + t*t)
-        I = beta_inc(df/2, 0.5, x)[1]
-        if t >= 0
-            p = 1 - 0.5 * I
-        else
-            p = 0.5 * I
-        end
-    end
-    return lower_tail ? p : 1 - p
+    (isnan(t) || !isfinite(df) || df <= 0) && return NaN
+    isinf(t) && return (t > 0) == lower_tail ? 1.0 : 0.0
+    tail = 0.5 * beta_inc(df / 2, 0.5, df / (df + t * t))[1]
+    (t > 0) == lower_tail ? 1 - tail : tail
 end
 
 function _match_arg_alternative(a::AbstractString)

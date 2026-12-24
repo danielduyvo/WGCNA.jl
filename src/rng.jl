@@ -5,10 +5,8 @@
 # Julia-native RNG rather than mutating global RNG state. This avoids the global
 # `.Random.seed` races in R/WGCNA while keeping results deterministic given a seed.
 #
-# Parity note: this is NOT an attempt to replicate R's Mersenne-Twister + sample()
-# streams bit-for-bit. Module assignments, KME etc. are verified against R by the
-# adjusted Rand index (>= 0.98) rather than exact label equality. See
-# docs/equivalence.md.
+# This is for Julia-native use. Functions that must reproduce R's draws use the
+# `RRNG` stream in rrandom.jl instead.
 
 const _default_seed = 54321  # same default as R WGCNA's `randomSeed` argument
 

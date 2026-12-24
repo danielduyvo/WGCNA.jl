@@ -1,243 +1,126 @@
-# standardScreeningBinaryTrait (M7).
+# standardScreeningBinaryTrait (R/standardScreeningBinaryTrait.R).
 
-function _qnorm(p::Real)
-    return sqrt(2.0) * erfinv(2.0*p - 1.0)
+# t.test(x ~ group): returns (t, p) for a minus b, or NaN where R's t.test errors.
+function _t_test(a::Vector{Float64}, b::Vector{Float64}, var_equal::Bool)
+    na, nb = length(a), length(b)
+    va, vb = var(a), var(b)
+    if var_equal
+        df = na + nb - 2.0
+        se = sqrt(((na - 1) * va + (nb - 1) * vb) / df * (1 / na + 1 / nb))
+    else
+        ea, eb = va / na, vb / nb
+        se = sqrt(ea + eb)
+        df = se^4 / (ea^2 / (na - 1) + eb^2 / (nb - 1))
+    end
+    se < 10 * eps() * max(abs(mean(a)), abs(mean(b))) && return (NaN, NaN)
+    t = (mean(a) - mean(b)) / se
+    (t, 2 * _pt_cdf(abs(t), df; lower_tail=false))
 end
 
-function _auc_cindex(pred::AbstractVector{<:Real}, y::AbstractVector{<:Real})
-    # Harrell C-index / AUC for binary or continuous response.
-    n = length(pred)
-    conc = 0.0; disc = 0.0; ties = 0.0
-    for i in 1:n
-        for j in (i+1):n
-            if isnan(pred[i]) || isnan(pred[j]) || isnan(y[i]) || isnan(y[j]); continue; end
-            if y[i] == y[j]; continue; end
-            # comparable pair
-            if (y[i] < y[j] && pred[i] < pred[j]) || (y[i] > y[j] && pred[i] > pred[j])
-                conc += 1.0
-            elseif pred[i] == pred[j]
-                ties += 1.0
-            else
-                disc += 1.0
-            end
-        end
-    end
-    denom = conc + disc + ties
-    return denom == 0 ? NaN : (conc + 0.5*ties) / denom
+# kruskal.test for two groups: (statistic, p).
+function _kruskal2(a::Vector{Float64}, b::Vector{Float64})
+    (isempty(a) || isempty(b)) && return (NaN, NaN)
+    x = vcat(a, b)
+    n = length(x)
+    r = _rank_average(x)
+    ra, rb = sum(r[1:length(a)]), sum(r[(length(a) + 1):n])
+    ties = sum(c -> Float64(c)^3 - c, values(_counts(x)))
+    h = (12 * (ra^2 / length(a) + rb^2 / length(b)) / (n * (n + 1)) - 3 * (n + 1)) /
+        (1 - ties / (Float64(n)^3 - n))
+    (h, isnan(h) ? NaN : gamma_inc(0.5, max(h, 0.0) / 2)[2])
 end
 
-function _ttest_welch(x::AbstractVector{<:Real}, y::AbstractVector{<:Real}, g1, g2)
-    # returns (t, df, p)
-    a = [x[i] for i in 1:length(x) if isfinite(x[i]) && y[i]==g1]
-    b = [x[i] for i in 1:length(x) if isfinite(x[i]) && y[i]==g2]
-    na = length(a); nb = length(b)
-    if na < 2 || nb < 2
-        return (NaN, NaN, NaN)
+function _counts(x)
+    d = Dict{Float64,Int}()
+    for v in x .+ 0.0        # Dict keys would tell -0.0 from 0.0
+        d[v] = get(d, v, 0) + 1
     end
-    ma = mean(a); mb = mean(b)
-    va = var(a); vb = var(b)
-    se = sqrt(va/na + vb/nb)
-    if se == 0
-        return (Inf, na+nb-2, 0.0)
-    end
-    t = (ma - mb) / se
-    # Welch df
-    num = (va/na + vb/nb)^2
-    den = (va/na)^2/(na-1) + (vb/nb)^2/(nb-1)
-    df = den == 0 ? (na+nb-2) : num/den
-    # p-value two-sided
-    p = 2 * _pt_cdf(abs(t), df; lower_tail=false)
-    return (t, df, p)
+    d
 end
 
-function _ttest_equal(x, y, g1, g2)
-    a = [x[i] for i in 1:length(x) if isfinite(x[i]) && y[i]==g1]
-    b = [x[i] for i in 1:length(x) if isfinite(x[i]) && y[i]==g2]
-    na = length(a); nb = length(b)
-    if na < 2 || nb < 2
-        return (NaN, NaN, NaN)
+# Hmisc::rcorr.cens(x, y, outx=TRUE)[1] for two groups with y smaller in `a`:
+# concordance over pairs from different groups, dropping pairs tied in x.
+function _cindex2(a::Vector{Float64}, b::Vector{Float64})
+    s = sort(b .+ 0.0)              # + 0.0 turns -0.0 into 0.0, which sorts separately
+    conc = disc = 0
+    for v in a .+ 0.0
+        disc += searchsortedfirst(s, v) - 1
+        conc += length(s) - searchsortedlast(s, v)
     end
-    ma = mean(a); mb = mean(b)
-    # pooled variance
-    sa = var(a); sb = var(b)
-    sp2 = ((na-1)*sa + (nb-1)*sb) / (na+nb-2)
-    se = sqrt(sp2*(1/na + 1/nb))
-    if se == 0
-        return (Inf, na+nb-2, 0.0)
-    end
-    t = (ma - mb) / se
-    df = na + nb - 2
-    p = 2 * _pt_cdf(abs(t), df; lower_tail=false)
-    return (t, df, p)
+    conc / (conc + disc)
 end
 
-function standardScreeningBinaryTrait(datExpr::AbstractMatrix{<:Real}, y;
-    corFnc=cor, corOptions=Dict("use"=>"pairwise.complete.obs"),
-    kruskalTest::Bool=false, qValues::Bool=false, var_equal::Bool=false,
-    na_action::AbstractString="na.exclude", getAreaUnderROC::Bool=true)
+"""
+    standardScreeningBinaryTrait(datExpr, y; corFnc=cor, corOptions=(;), kruskalTest=false,
+                                 qValues=false, var_equal=false, getAreaUnderROC=true,
+                                 geneNames=nothing)
+
+Per-column statistics relating `datExpr` to a two-level trait `y`, as a NamedTuple of
+columns. R builds the level names into three column names (`t.Student.0.vs.1`); here
+they are `tStudent`, `pvalueStudent` and `FoldChange`, with the levels in `levels`.
+Optional columns are present only when requested, and q-value columns only if
+[`qvalue`](@ref) succeeds, as in R.
+"""
+function standardScreeningBinaryTrait(datExpr::AbstractMatrix{<:Real}, y::AbstractVector;
+                                      corFnc=cor, corOptions=NamedTuple(), kruskalTest::Bool=false,
+                                      qValues::Bool=false, var_equal::Bool=false,
+                                      getAreaUnderROC::Bool=true, geneNames=nothing)
     X = Matrix{Float64}(datExpr)
     nr, nc = size(X)
-    yv = Float64.(y)
-    # factor levels
-    levs = sort(unique(yv[isfinite.(yv)]))
-    length(levs) == 1 && throw(ArgumentError("y is constant."))
-    length(levs) > 2 && throw(ArgumentError("y must be binary."))
-    length(yv) != nr && throw(ArgumentError("length of y must equal nrow(datExpr)."))
-    g1, g2 = levs[1], levs[2]
+    levs = sort(unique(v for v in y if !isnan_or_missing(v)))
+    length(levs) > 2 && throw(ArgumentError("The sample trait y contains more than 2 levels."))
+    length(levs) < 2 && throw(ArgumentError("The sample trait y is constant."))
+    length(y) == nr || throw(ArgumentError("the length of y does not equal the number of rows of datExpr."))
+    ynum = Float64[isnan_or_missing(v) ? NaN : v == levs[1] ? 1.0 : 2.0 for v in y]
+    corPearson = vec(_assoc_function(corFnc, corOptions)(X, _colmat(ynum)))
 
-    corPearson = Vector{Float64}(undef, nc)
-    # cor between each column and y
-    for j in 1:nc
-        corPearson[j] = try
-            c = cor(X[:, j:j], reshape(yv, :, 1); use=get(corOptions, "use", "pairwise.complete.obs"))[1,1]
-            c
-        catch
-            NaN
-        end
-    end
+    group(j, g) = [X[i, j] for i in 1:nr if ynum[i] == g && !isnan(X[i, j])]
+    A = [group(j, 1) for j in 1:nc]
+    B = [group(j, 2) for j in 1:nc]
+    n1, n2 = length.(A), length.(B)
 
-    tStudent = fill(NaN, nc)
-    pvalueStudent = fill(NaN, nc)
-    nPresent = zeros(Int, nc)
-    nPresent1 = zeros(Int, nc)
-    nPresent2 = zeros(Int, nc)
-    AreaUnderROC = fill(NaN, nc)
-    # kruskal
-    pvalueKruskal = fill(NaN, nc)
-    statKruskal = fill(NaN, nc)
-    signKruskal = fill(NaN, nc)
-
-    for j in 1:nc
-        col = X[:, j]
-        nPresent1[j] = count(i -> isfinite(col[i]) && isfinite(yv[i]) && yv[i]==g1, 1:nr)
-        nPresent2[j] = count(i -> isfinite(col[i]) && isfinite(yv[i]) && yv[i]==g2, 1:nr)
-        nPresent[j] = nPresent1[j] + nPresent2[j]
-        if nPresent1[j] >= 2 && nPresent2[j] >= 2
-            if var_equal
-                t, df, p = _ttest_equal(col, yv, g1, g2)
-            else
-                t, df, p = _ttest_welch(col, yv, g1, g2)
-            end
-            tStudent[j] = -t  # sign convention
-            pvalueStudent[j] = p
-        end
-        if getAreaUnderROC
-            AreaUnderROC[j] = _auc_cindex(col, yv)
-        end
-        if kruskalTest
-            if nPresent[j] >= 5
-                # kruskal-wallis
-                groups = [col[i] for i in 1:nr if isfinite(col[i]) && isfinite(yv[i])]
-                grpids = [yv[i] for i in 1:nr if isfinite(col[i]) && isfinite(yv[i])]
-                # ranks
-                r = _rankdata(groups)
-                means = Dict{Float64,Float64}()
-                for g in levs
-                    idxg = [k for k in 1:length(groups) if grpids[k]==g]
-                    means[g] = isempty(idxg) ? NaN : mean(r[idxg])
-                end
-                # H statistic
-                N = length(groups)
-                k = length(levs)
-                # sum of squares of rank sums
-                H = 0.0
-                for g in levs
-                    idxg = [k for k in 1:length(groups) if grpids[k]==g]
-                    Rg = sum(r[idxg])
-                    ng = length(idxg)
-                    H += Rg*Rg/ng
-                end
-                H = (12.0/(N*(N+1))) * H - 3*(N+1)
-                # p-value from chi-square df=k-1
-                p = 1 - gamma_inc((k-1)/2.0, H/2.0)[1]  # P(X<=H)? gamma_inc lower = P(X<=x) for chi-square? chi-square CDF = gamma_inc(df/2, x/2)[1]
-                # Actually gamma_inc(a,x)[1] = P(a,x) = CDF. So p = 1 - CDF = survival. But chi-square survival = Q. Use [2].
-                p = gamma_inc((k-1)/2.0, H/2.0)[2]
-                pvalueKruskal[j] = p
-                statKruskal[j] = H
-                signKruskal[j] = 2.0 * ((means[g1] < means[g2]) - 0.5)
-            end
-        end
-    end
-
-    meanLevel1 = [mean([X[i,j] for i in 1:nr if isfinite(X[i,j]) && yv[i]==g1]) for j in 1:nc]
-    meanLevel2 = [mean([X[i,j] for i in 1:nr if isfinite(X[i,j]) && yv[i]==g2]) for j in 1:nc]
-    # handle empty
-    for j in 1:nc
-        v1 = [X[i,j] for i in 1:nr if isfinite(X[i,j]) && yv[i]==g1]
-        v2 = [X[i,j] for i in 1:nr if isfinite(X[i,j]) && yv[i]==g2]
-        meanLevel1[j] = isempty(v1) ? NaN : mean(v1)
-        meanLevel2[j] = isempty(v2) ? NaN : mean(v2)
-    end
-
-    function stderr1(vals)
-        n = length(vals)
-        n < 2 && return NaN
-        return sqrt(var(vals)/n)
-    end
-    SE1 = [stderr1([X[i,j] for i in 1:nr if isfinite(X[i,j]) && yv[i]==g1]) for j in 1:nc]
-    SE2 = [stderr1([X[i,j] for i in 1:nr if isfinite(X[i,j]) && yv[i]==g2]) for j in 1:nc]
-
-    FoldChange = [begin
-        m1 = meanLevel1[j]; m2 = meanLevel2[j]
-        if isnan(m1) || isnan(m2) || m2 == 0
-            NaN
-        elseif m1/m2 > 1
-            m1/m2
-        else
-            -m2/m1
-        end
-    end for j in 1:nc]
-
-    ZStudent = [_qnorm(pvalueStudent[j]/2) * sign(tStudent[j]) for j in 1:nc]
-    # sign(tStudent) already? tStudent stored as -t. sign of tStudent. R: Z = qnorm(p/2, lower.tail=FALSE)*sign(t.Student). t.Student is -tstat. sign matches.
-
-    qStudent = fill(NaN, nc)
-    if qValues
-        rest = [!isnan(pvalueStudent[j]) for j in 1:nc]
-        validp = [pvalueStudent[j] for j in 1:nc if rest[j]]
-        if !isempty(validp)
-            qr = qvalue(validp; pi0_method="bootstrap")
-            qi = 1
-            for j in 1:nc
-                if rest[j]
-                    qStudent[j] = qr.qvalues[qi]; qi += 1
-                end
-            end
-        end
-    end
-
-    # names
-    ids = [string("X", j) for j in 1:nc]
-
-    result = (ID=ids, corPearson=corPearson, tStudent=tStudent,
-        pvalueStudent=pvalueStudent, FoldChange=FoldChange,
-        meanFirstGroup=meanLevel1, meanSecondGroup=meanLevel2,
-        SE_FirstGroup=SE1, SE_SecondGroup=SE2, AreaUnderROC=AreaUnderROC,
-        nPresentSamples=Float64.(nPresent))
+    tt = [n1[j] < 2 || n2[j] < 2 ? (NaN, NaN) : _t_test(A[j], B[j], var_equal) for j in 1:nc]
+    tStudent = -first.(tt)      # sign made consistent with the correlation
+    pvalueStudent = last.(tt)
+    m1, m2 = _mean_narm.(A), _mean_narm.(B)
+    out = (ID=geneNames === nothing ? collect(1:nc) : collect(geneNames), levels=(levs[1], levs[2]),
+           corPearson=corPearson, tStudent=tStudent, pvalueStudent=pvalueStudent,
+           FoldChange=[isnan(a / b) ? NaN : a / b > 1 ? a / b : -b / a for (a, b) in zip(m1, m2)],
+           meanFirstGroup=m1, meanSecondGroup=m2,
+           SE_FirstGroup=sqrt.(_var_narm.(A) ./ n1), SE_SecondGroup=sqrt.(_var_narm.(B) ./ n2))
+    getAreaUnderROC && (out = merge(out, (AreaUnderROC=_cindex2.(A, B),)))
+    pk = Float64[]
     if kruskalTest
-        result = merge(result, (statKruskal=statKruskal, pvalueKruskal=pvalueKruskal, signKruskal=signKruskal))
+        kt = [n1[j] + n2[j] < 5 ? (NaN, NaN) : _kruskal2(A[j], B[j]) for j in 1:nc]
+        stat, pk = first.(kt), last.(kt)
+        sgn = map(1:nc) do j
+            isnan(stat[j]) && return NaN
+            # As in R, missing values rank highest and count towards the group means.
+            r = _rank_average(X[:, j])
+            mean(r[ynum .== 1]) < mean(r[ynum .== 2]) ? 1.0 : -1.0
+        end
+        out = merge(out, (statKruskal=stat, statKruskalSigned=sgn .* stat, pvalueKruskal=pk))
     end
     if qValues
-        result = merge(result, (qStudent=qStudent,))
+        qs = _qvalue_narm(pvalueStudent)
+        qs === nothing || (out = merge(out, (qStudent=qs,)))
+        if kruskalTest
+            qk = _qvalue_narm(pk)
+            qk === nothing || (out = merge(out, (qKruskal=qk,)))
+        end
     end
-    return result
+    merge(out, (nPresentSamples=n1 .+ n2,))
 end
 
-function _rankdata(x::AbstractVector{<:Real})
-    n = length(x)
-    ord = sortperm(collect(x))
-    ranks = zeros(Float64, n)
-    i = 1
-    while i <= n
-        j = i
-        while j < n && x[ord[j+1]] == x[ord[i]]
-            j += 1
-        end
-        avg = (i + j) / 2.0
-        for k in i:j
-            ranks[ord[k]] = avg
-        end
-        i = j + 1
+function _qvalue_narm(p)
+    ok = .!isnan.(p)
+    q = fill(NaN, length(p))
+    try
+        q[ok] = qvalue(p[ok]).qvalues
+    catch err
+        err isa ArgumentError || rethrow()
+        @warn "qvalue returned an error; the q-value column is omitted." exception = err
+        return nothing
     end
-    return ranks
+    q
 end

@@ -40,38 +40,78 @@ acceptance; "same output, sooner" is.
 - **Julia-native.** Scoped RNG helpers, explicit complexity notes, Makie.jl for
   plots, and no reliance on R-4.4-only syntax such as `%||%`.
 
-## Milestone status
+## Current status (2026-12-24, Phase 0 complete)
 
-M0–M4 are implemented and passing. M5 is in progress: label/color slice,
-step B1 (`moduleEigengenes`), the `multiData` representation, `removeGreyME`,
-`orderMEs`, `matchLabels`, `overlapTable`, the multiData aggregates, and
-`consensusOrderMEs` (on top of the new `consensusMEDissimilarity`) are
-implemented and oracle-gated. Remaining M5 work:
-`orderMEsByHierarchicalConsensus` (needs the M6 hierarchical dissimilarity and
-M10 consensus calculations), plus `numbers2colors`/`formatLabels` (deferred
-to M14). M6 has started: `consensusMEDissimilarity` (public + dotted worker) and the
-branch-eigengene family (`alignedFirstPC`, `branchEigengeneDissim`,
-`branchEigengeneSimilarity`) are implemented and oracle-gated. Remaining M6
-work that needs M10 consensus infrastructure:
-`hierarchicalConsensusMEDissimilarity`, `hierarchicalBranchEigengeneDissim`,
-`orderMEsByHierarchicalConsensus`. See "M5 — module representation" below.
+WGCNA 1.74 exports **274 functions**. `test/api.tsv` lists each with its state, and
+`test/structure.jl` fails when a state stops matching the package, so these counts
+come from a check. Update the manifest in the same change that ports a function.
 
-| Milestone | Scope | Status | Oracle cases |
-|---|---|---|---|
-| M0 | Scaffolding, RNG, quantiles, equivalence harness, fixtures | done | — |
-| M1 | `cor`, `bicor` | done | 23 |
-| M2 | `adjacency`, `TOMsimilarity`, `TOMdist` | done | 101 |
-| M3 | `dist`, `hclust`, `cutree` | done | 461 gated + 16 ungated, + 522 tie-corpus |
-| M4 | `cutreeDynamicTree`, `cutreeDynamic(method="hybrid")` | done | 840 tree + 1035 hybrid |
-| M5 | module labels/colors/eigengenes/multiData | **in progress** (label + eigengene slice) | 62 |
-| M6 | eigengene comparison and branch ordering | in progress (consensus + branchEigengene) | 13 |
-| M7 | p-values, trait screening, prediction | done (simplified) | 15 |
-| M8 | hub genes, connectivity, soft threshold, network export | in progress (slice 1: connectivity + kME + fromSimilarity; worktree m8) | 14 |
-| M6+ | *see "Roadmap to a full port"* | not started | — |
-Full suite: **7998 assertions passing** via `Pkg.test()` (the in-suite tree oracle now also checks the `cut_k` references, which a zero-length `labels` count had skipped).
+| State | Count | Meaning |
+|---|---|---|
+| ported | 70 | defined and exported; argument gaps are listed below |
+| throws | 3 | `hierarchicalBranchEigengeneDissim`, `orderMEsByHierarchicalConsensus`, `hierarchicalConsensusMEDissimilarity`; need Phase 4 |
+| todo | 201 | no Julia definition; about 13,400 deparsed lines of R before private helpers |
+
+The suite has 10,135 checks in three groups (see "Verification commands").
+
+| Milestone | Scope | Status |
+|---|---|---|
+| M0 | RNG scoping, quantiles, harness, fixtures | done |
+| M1 | `cor`, `bicor` | done; `weights`, `cosine` missing |
+| M2 | `adjacency`, `TOMsimilarity`, `TOMdist` | done; `weights` missing |
+| M3 | `dist`, `hclust`, `cutree` | done; `centroid`/`median` ties differ |
+| M4 | `cutreeDynamicTree`, `cutreeDynamic(method="hybrid")` | done |
+| M5 | labels, colors, eigengenes, multiData | partial |
+| M6 | eigengene comparison, branch ordering | partial; 3 functions throw |
+| M7 | p-values, trait screening, prediction | done, gated against R |
+| M8 | hubs, connectivity, thresholds, export, `collapseRows` | done, gated against R |
+| Phase 1 | `impute.knn`, `runif`/`sample`, smoothing spline | done early; the rest not started |
+
+### What Phase 0 repaired
+
+Seventeen functions that crashed, were placeholders or gave wrong answers were rewritten
+against R: `TrueTrait`, `standardScreeningBinaryTrait`, `nearestCentroidPredictor`,
+`votingLinearPredictor`, `empiricalBayesLM`, `qvalue`, `chooseTopHubInEachModule`,
+`chooseOneHubInEachModule`, `orderBranchesUsingHubGenes`, `selectBranch`,
+`reflectBranch`, `swapTwoBranches`, `collapseRows`, `collapseRowsUsingKME`,
+`overlapTableUsingKME`, `exportNetworkToVisANT`, `exportNetworkToCytoscape`.
+
+The new oracles also exposed defects in functions the audit had called usable:
+
+| Function | Was | Now |
+|---|---|---|
+| `cor`, `bicor` | a pair undefined after dropping missing values gave 0 | `NaN`, as in R |
+| `bicor` | `pearsonFallback="all"` gave zeros; `robustX`/`robustY` ignored with missing data; two-matrix results could exceed 1 | follow the C code |
+| `moduleEigengenes` | hub fallback divided by the signed sum, so mixed-sign modules were misscaled; `impute=true` threw on `NA` | matches R; uses `impute_knn` |
+| `corAndPvalue` | p-values below about 1e-16 became 0 | the small tail is computed directly |
+| `overlapTable` | overflowed at 400 genes | log-scale sum |
+| `pickHardThreshold` | ignored `corFnc`; similarity input crashed or changed the caller's matrix | rewritten |
+
+Correction to the previous revision: it faulted `selectBranch` and `swapTwoBranches` for
+failing on unlabelled trees. R refuses those too. The real defect was on labelled trees.
+
+### Known gaps in ported functions
+
+- `cor`/`bicor` `weights` and `cosine`, and `adjacency` `weights`: throw.
+- `votingLinearPredictor`: survival responses throw.
+- `nearestCentroidPredictor`: no `returnFactor`, which always errors in R.
+- `empiricalBayesLM`: no `initialFitFunction`; covariates must be numeric.
+- `sample` for n > 1e7 uses a different algorithm in R; `r_sample` throws there.
+- Strings sort by code point, not by R's locale, which can reorder modules or groups
+  whose names mix case.
+
+### Decisions already made by the user
+
+- `moduleEigengenes` returns a `ModuleEigengenes` struct.
+- `MultiData` wraps `Vector{DataSet}`, with attributes in a `Dict`.
+- Plotting needs a Makie equivalent, not matching output format.
+- `moduleTraitCorrelations` stays absent: it is not in 1.74.
+- `rgcolors.func` may use a tolerance. `numbers2colors` and `formatLabels` wait for plotting.
+- `impute.knn` is ported in full (2026-12-24, `src/imputeknn.jl`).
+- Upstream R bugs are recorded for later PRs (`docs/upstream_bugs.md`).
 
 Every file in `test/equivalence/ref/` is either referenced by a manifest or read
-by a comparator or test — no orphans.
+by a comparator or test — no orphans (last checked before this audit).
 
 ### M0 — scaffolding and harness
 
@@ -110,9 +150,7 @@ shape).
 
 All five `metric` values and all eight `method` values, with `cutree` at fixed
 `k` and at fixed `h`. The clustering input is the R-published dissimilarity
-matrix, so both sides cluster *identical* distances — R's `runif` stream is not
-reproducible in Julia, and pretending otherwise would make the comparison
-meaningless.
+matrix, so both sides cluster *identical* distances.
 
 **hclust is a port of fastcluster's own algorithms for six of the eight
 methods.** `single` (Rohlf's MST), `complete`, `average`, `mcquitty`, `ward.D`
@@ -238,384 +276,206 @@ as each becomes measured.
 
 ## Known upstream bugs (WGCNA 1.74) — to be submitted as PRs
 
-These are latent bugs in the vendored R source (`WGCNA_R/`, byte-identical to the CRAN
-1.74 tarball). The Julia port implements the intended semantics and notes the divergence.
-Both were discovered during the M8 slice.
-
-1. `matrixToNetwork` (`R/Functions-fromSimilarity.R`).
-   The dimensionality guard reads:
-   ```
-   nd = 0
-   x = try({nd = dim(mat)});
-   if (inherits(x, 'try-error') | (nd != 2)) stop(...)
-   ```
-   `nd` is assigned `dim(mat)` (a length-2 vector), so `nd != 2` is a length-2
-   logical vector and the `if (...)` condition has length != 1, which errors at
-   runtime for *every* 2-D input. The intended test is `length(nd) != 2`.
-   Fix: `if (inherits(x, 'try-error') || length(nd) != 2)`.
-   Julia: `matrixToNetwork` works (implements the intended behaviour).
-
-2. `softConnectivity.fromSimilarity` (`R/Functions-fromSimilarity.R`).
-   It delegates to `softConnectivity(..., corFnc = "I", ...)`, which in turn calls
-   `adjacency(..., corFnc = "I", selectCols = index1, ...)`. For a non-null
-   `selectCols`, `adjacency` does `match.fun("I")` and then
-   `I(datExpr, datExpr[, selectCols])`, but R's `I()` does not accept a second
-   argument, so the call errors. The intended behaviour is an identity transform
-   of the similarity matrix. Fix: handle `corFnc == "I"` in `adjacency` by
-   returning the (type-transformed) similarity directly, or special-case it in
-   `softConnectivity.fromSimilarity`.
-   Julia: `softConnectivity_fromSimilarity` computes `adjacency_fromSimilarity`
-   directly and avoids the broken path.
-
-Other M8 functions that are *not* broken in R but were not ported in this slice:
-`pickSoftThreshold`/`pickHardThreshold`/`scaleFreeFitIndex` (depend on R's `pretty()`
-discretisation), the `dendrogramAdjustmentFunctions` family, `moduleMergeUsingKME`,
-`overlapTableUsingKME`, `collapseRows`/`collapseRowsUsingKME`,
-`kMEcomparisonScatterplot`, `exportNetworkToVisANT`, `exportNetworkToCytoscape`.
+See [`docs/upstream_bugs.md`](docs/upstream_bugs.md). Where R errors, Julia does what was
+intended; where R silently returns an answer, Julia returns the same one.
 
 ## Verification commands
 
-    # full suite (the gate)
+The full suite is the gate:
+
     julia --project=. -e 'using Pkg; Pkg.test()'
 
-    # per-milestone oracle comparators
-    julia --project=. test/equivalence/compare_cor.jl
-    julia --project=. test/equivalence/compare_network.jl
-    julia --project=. test/equivalence/compare_tree.jl
-    julia --project=. test/equivalence/compare_treecut.jl
-    julia --project=. test/equivalence/compare_hybrid.jl
-    julia --project=. test/equivalence/compare_consensusme.jl
-    julia --project=. test/equivalence/compare_branchsplit.jl
+The groups are independent, so run them at the same time instead (about 90 s):
 
-    # reference regeneration (requires R + the WGCNA/dynamicTreeCut sources)
-    Rscript test/equivalence/generate_fixtures.R
-    Rscript test/equivalence/generate_treecut.R
-    Rscript test/equivalence/generate_hybrid.R
+    for g in '"core"' '"structure"' '"oracles"'; do
+      julia --project=. -e "using Pkg; Pkg.test(test_args=[$g])" & done; wait
 
-Regenerating refs invalidates the mutation counts quoted above; re-run the
-comparators and update `docs/estimates.md` if the corpus changes shape.
+`oracles` runs every `test/equivalence/compare_*.jl`, each in its own module. Name some to
+run only those, e.g. `test_args=["oracles", "impute", "qvalue"]`; two halves in separate
+processes balance well. Each comparator also runs alone:
+`julia --project=. test/equivalence/compare_impute.jl`.
 
-## Roadmap to a full port
-
-### The API surface, measured from source
-
-The authoritative target is `WGCNA_R/`, which is **verified byte-for-byte
-identical to the CRAN 1.74 tarball** (`R/`, `NAMESPACE` and `DESCRIPTION` all
-diff clean against `WGCNA_1.74.tar.gz`, same `Packaged: 2026-01-27` stamp). So
-this is stock upstream, not a curated subset.
-
-Count the API from the source, not from the namespace. `WGCNA_R`'s `NAMESPACE`
-is a single `exportPattern("^[^\.]")`, so `getNamespaceExports("WGCNA")` reports
-274 names that are **not** an API list: the pattern exports every non-dotted name
-in the namespace, which sweeps in the datasets and roughly 32 `graphics`/`stats`/
-`utils` names that arrived via `importFrom` (`plot`, `hist`, `abline`, `text`,
-...). Scoring a port against 274 overstates it badly.
-
-The real surface, from `ls(R/*.R)`:
-
-| | count |
-|---|---|
-| top-level function definitions | 275 |
-| **public** (no dot in the name) | **236** |
-| dotted private helpers | 170 |
-| datasets | 6 |
-
-**7 of the 236 are done** — `cor`, `bicor`, `adjacency`, `TOMsimilarity`,
-`TOMdist`, `colQuantileC`, `rowQuantileC` — leaving **229 to port**. The dotted
-170 are not API and get ported implicitly as the innards of public functions,
-tracked inside their parent milestone's effort.
-
-A caution for anyone extending this list from memory: several long-standing
-WGCNA names are simply not in 1.74. `moduleTraitCorrelations`,
-`moduleTraitRelationships`, `NetPlot`, `moduleColors`, `labelColors` and
-`sampleNetworkOutliers` have zero hits in both `R/` and `man/`. They belong to
-older releases. Validate any name against the source before planning around it.
-
-### Ordering
-
-Each milestone sits where its successors need it. M5 is first because M4 now
-emits module labels and nothing consumes them; eigengenes are the missing link
-between "here is a partition" and every downstream analysis.
-
-`R/Functions.R` defines 121 public functions spanning M5 *and* M6, so M5/M6
-cannot be separated by file — they have to be sliced by function group.
-
-### The milestones
-
-**M5 — module representation: labels, colors, eigengenes, multiData** (~55)
-
-*Status at commit `7128688`: the label/color slice is done and gated —
-`normalizeLabels`, `labels2colors`, `standardColors`,
-`moduleColor_getMEprefix`, `moduleNumber`, `cutreeStatic`,
-`cutreeStaticColor`, with 52 exact-match oracle cases. The remaining M5 work
-is planned below in dependency order.*
-
-#### Remaining work
-
-**Step B1 — `moduleEigengenes`, no missing values (the linchpin).**
-
-Spec: `WGCNA_R/R/Functions.R:31-242`. M6 and most of the rest of M5 consume
-its result, so it is the next unit of work.
-
-Available already: `cor`, `svd` (`LinearAlgebra`), R's `scale` semantics
-(centre each column, divide by its sample sd with the n-1 denominator), and
-`rowMeans`. Missing: only the `NA` path (step B2).
-
-Scope for B1: `impute=false`, `nPC=1`, `align="along average"`, `scale=true`,
-`subHubs=false`, `excludeGrey=false`, returning the full 12-field result.
-
-*Decision due before writing callers:* the return type. Use a
-`ModuleEigengenes` struct mirroring `HclustResult`, with fields `eigengenes`,
-`averageExpr`, `varExplained`, `nPC`, `validMEs`, `validColors`, `allOK`,
-`allPC`, `isPC`, `isHub`, `validAEs`, `allAEOK`. A `NamedTuple` would leak
-field assumptions into every caller.
-
-Details that will otherwise cause silent divergence:
-
-- R standardizes each **gene** across samples via `t(scale(t(datModule)))`,
-  not each sample. Match the axis exactly.
-- SVD signs are arbitrary. R fixes them by correlating each eigengene with the
-  module's mean scaled expression (`averageExpr`) and flipping when that
-  correlation is negative. This is the only reason the output is reproducible,
-  so it must be ported exactly; `align=""` skips it.
-- `varExplained` is `rowMeans(cor(svd$v[, 1:k], t(datModule), use="p")^2)`,
-  **not** squared singular values over their sum. The two disagree.
-- Module names are `ME` + level, and levels come from `factor(colors)`, i.e.
-  sorted, not order of first appearance.
-- `averageExpr` is a per-sample mean over genes of the scaled module matrix.
-
-Oracle edge cases to pin: single-gene module; constant gene (scale yields
-`NaN` -> SVD failure, which without `subHubs` is an error); `excludeGrey`
-with and without a grey module present; `excludeGrey` when grey is the only
-colour (must error); `align=""`; `scale=false`; `nPC > 10` (clamped with a
-warning); `returnValidOnly=true`.
-
-**Step B2 — missing values, `subHubs`, `nPC>1`.**
-
-- `NA` input with `impute=true` calls `impute.knn` from R's `impute` package.
-  That is an algorithm to port, not a formula to re-derive; generate oracle
-  cases with missing blocks and match them.
-- `subHubs=true` is the fallback when the SVD throws (typically a constant
-  module): covariance adjacency, soft power, hub gene, sign alignment.
-- `nPC>1` extends `varExplained` across several components.
-
-**Separate track — `multiData` and the `p*` aggregates.**
-
-`pmean`, `pquantile`, `pmedian`, `minWhichMin` (`quantileC.R`) are **not**
-used by `moduleEigengenes`. They are multi-set aggregates over a list of
-consistently shaped matrices (`parallelMean`, `parallelQuantile`), and belong
-with `multiData`. An earlier revision of this section said eigengenes were
-built from them; that was wrong — eigengenes use plain `rowMeans`.
-
-`multiData` is an S3 class over a named list of data.frames with attributes.
-Its Julia representation is a real decision and M10's consensus objects build
-on it, so settle it here, not in M10.
-
-Remaining M5 surface after B1/B2: `removeGreyME`, `orderMEs`,
-`consensusOrderMEs`, `orderMEsByHierarchicalConsensus`, `matchLabels`,
-`overlapTable`, `numbers2colors`, `formatLabels`, `rgcolors.func`, and the
-`multiData` family.
-
-#### Definition of done for any step
-
-1. A generator `test/equivalence/generate_<name>.R` writing `ref/` CSVs.
-2. A standalone `test/equivalence/compare_<name>.jl` runner.
-3. A gated `@testset` in `test/runtests.jl`, so `Pkg.test()` covers it.
-4. A `docs/estimates.md` entry when there is a non-trivial complexity claim.
-5. A mutation check for any discrete or tie-sensitive rule.
-
-#### Verifying the current state
-
-```
-Rscript test/equivalence/generate_fixtures.R        # only if ref/ is absent
-Rscript test/equivalence/generate_modulecolor.R
-julia --project=. test/equivalence/compare_modulecolor.jl   # 52 passed, 0 failed
-Rscript test/equivalence/generate_hclust_ties.R     # only if ref/hcties_* is absent
-julia --project=. test/equivalence/compare_hcties.jl        # 522 gated cases, 0 failed
-julia --project=. -e 'using Pkg; Pkg.test()'                # 7998/7998
-```
+New oracles use `test/equivalence/refio.R` (`put(case, field, value)`, one TSV per family)
+with `loadcases` and `matches` in `harness.jl`. Regenerate with
+`Rscript test/equivalence/generate_<name>.R`; this needs WGCNA 1.74, dynamicTreeCut
+1.63.1, fastcluster 1.3.0 and impute 1.76.0. Regenerating refs invalidates the mutation
+counts quoted in `docs/estimates.md`.
 
 `Rscript test/equivalence/generate_colors.R > src/stdcolors.jl` regenerates the
 frozen 435-entry palette; the output should diff clean.
 
-**M6 — eigengene comparison and branch ordering** (~30)
+## Finishing the port
 
-The remainder of `Functions.R`'s comparison machinery:
-`consensusMEDissimilarity`, `hierarchicalConsensusMEDissimilarity`,
-`branchEigengeneSimilarity`/`Dissim`, `orderMEsByHierarchicalConsensus`,
-`selectBranch`-adjacent helpers, `verboseIplot` support.
+### Definition of done, per function
 
-Mostly O(m²) correlation matrices on m eigengenes — small, fast, and pure
-correctness work. Done here so M10's consensus layer has eigengene comparison
-already trustworthy.
+1. Signature covers every R argument. An unsupported argument throws; it is
+   never accepted and ignored.
+2. `test/equivalence/generate_<name>.R` writes references from R itself.
+3. `test/equivalence/compare_<name>.jl` compares them and runs inside `Pkg.test()`.
+4. A mutation check for any discrete or tie-sensitive rule.
+5. A `docs/estimates.md` entry where there is a real complexity claim.
 
-**M7 — p-values, trait screening, prediction** (~20)
+A stub that returns a plausible value is worse than a missing function. If a
+function cannot be finished, leave it undefined or make it throw.
 
-`corAndPvalue`, `bicorAndPvalue` (`corAndPvalue.R`); `TrueTrait`,
-`standardScreeningBinaryTrait`, `nearestCentroidPredictor`,
-`votingLinearPredictor`, `removePrincipalComponents`, `qvalue`,
-`empiricalBayesLM` and the `bicovWeights*` family.
+### Dotted names
 
-Note what is *absent*: WGCNA 1.74 has no `moduleTraitCorrelations`, so the
-familiar "correlate eigengenes against traits" step is not part of this API at
-all. Say so in the docs, because users arriving from older releases will look
-for it.
+Follow the existing convention: `adjacency.fromSimilarity` becomes
+`adjacency_fromSimilarity`. The exceptions already in the code are
+`pmean_fromlist`, `pquantile_fromlist`, `colQuantileC_type7` and
+`rowQuantileC_type7`; add the conventional spellings when touching them.
 
-**M8 — hub genes, connectivity, soft threshold, network export** (~20)
+### R's random stream is reproducible
 
-*Status: M8 implemented in worktree m8. Slice 1 (matrixToNetwork, checkSimilarity/checkAdjMat,
-adjacency_fromSimilarity, softConnectivity + fromSimilarity, intramodularConnectivity +
-fromExpr, signedKME) plus soft-threshold pickers (scaleFreeFitIndex, pickHardThreshold,
-pickSoftThreshold with fromSimilarity wrappers), dendrogram helpers (selectBranch,
-reflectBranch, swapTwoBranches, chooseOneHubInEachModule, chooseTopHubInEachModule,
-orderBranchesUsingHubGenes), exportNetworkToVisANT/Cytoscape, and
-overlapTableUsingKME/collapseRows/collapseRowsUsingKME, all oracle-gated where R runs.
-Deviations from plan: (a) R's matrixToNetwork and softConnectivity.fromSimilarity are
-latent-broken upstream; Julia implements intended semantics with corrected-R oracle refs.
-(b) pickSoftThreshold/pickHardThreshold fromSimilarity oracle cases dropped because R fails
-on signed similarity (NaN in log10) and checkSimilarity edge cases; wrappers still
-implemented and delegate to the expr path. (c) collapseRows is a stub (returns input)
-because the full R implementation is 380 lines; moduleMergeUsingKME and
-kMEcomparisonScatterplot not ported (plotting/deps). (d) dendrogram helpers compile and
-are exported but not oracle-gated (stochastic RNG parity + HclustResult fixture needed).
-(e) scaleFreeFitIndex ported via R's R_pretty C algorithm. Worktree path:
-WGCNA.jl/.opencode/worktrees/m8 (broke from outer container path
-WGCNA.jl.20260924/WGCNA.jl).*
+`src/rrandom.jl` reproduces R's default generator: `RRNG(seed)`, `r_runif`, `r_sample`.
+Functions that draw take `rng`, a seed or an `RRNG`, so `rng=s` matches `set.seed(s)` and
+they can be compared end to end. Still to port: `rnorm` (inversion) and `rexp`.
 
-`chooseOneHubInEachModule`, `chooseTopHubInEachModule`, `selectBranch`,
-`orderBranchesUsingHubGenes`, `reflectBranch`, `swapTwoBranches`
-(`dendrogramAdjustmentFunctions.R`); `moduleMergeUsingKME`,
-`overlapTableUsingKME`, `collapseRowsUsingKME`, `collapseRows`,
-`kMEcomparisonScatterplot`; `checkSimilarity`, `matrixToNetwork`,
-`adjacency.fromSimilarity`, `softConnectivity.fromSimilarity`,
-`pickSoftThreshold.fromSimilarity`, `pickHardThreshold.fromSimilarity`;
-`exportNetworkToVisANT`, `exportNetworkToCytoscape`.
+### Phase 0 — make the baseline honest (done 2026-12-24)
 
-Intramodular connectivity is a row-wise dot product — O(n·p) per module, O(n·p·m)
-overall, so it is BLAS-2 and should already be near-optimal. The number worth
-predicting is the soft-threshold *sweep*, which is O(p²) per candidate value and
-therefore quadratic in candidate count. That, not the connectivity, is the
-measurement that matters.
+All of it landed, plus `impute.knn`. One leftover: the comparators written before Phase 0
+still report one pass/fail per file. Traps met on the way, worth remembering:
 
-Watch the kME sign convention (signed vs unsigned) — a classic divergence source.
+- `(0:18) .* 0.05` is a range with extended-precision steps and gives 0.15; R's `seq`
+  gives 0.15000000000000002. Build a real vector where ties matter.
+- `Dict` keys, `unique`, `sort` and `searchsorted` tell `-0.0` from `0.0`; R does not.
 
-**M9 — blockwise construction and data structures** (~30)
+### Phase 1 — shared foundations
 
-`blockwiseModules`, `recutBlockwiseTrees`, `blockwiseIndividualTOMs`,
-`blockwiseConsensusModules`, `TOMsimilarityFromExpr`, `lowerTri2matrix`
-(`blockwiseModulesC.R`); `newBlockwiseData`, `mergeBlockwiseData`,
-`addBlockToBlockwiseData`, the `BD.*` accessors (`blockwiseData.R`);
-`transposeBigData`; `allowWGCNAThreads`, `disableWGCNAThreads`,
-`enableWGCNAThreads`, `WGCNAnThreads`, `blockSize`, `allocateJobs`,
-`.checkAvailableMemory` (`useNThreads.R`).
+- `rnorm` and `rexp` in `src/rrandom.jl`.
+- `normalize.quantiles` (oracle: the installed `preprocessCore`).
+- Gene and sample names. Julia matrices carry none, and export, hub,
+  `collapseRows` and consensus functions need them. Decide this once, here.
+- `weights` and `cosine` for `cor`/`bicor`, and `weights` for `adjacency`.
+- API: `cor1`, `corFast`, `colQuantileC`-style aliases, `pminWhich.fromList`,
+  `modifiedBisquareWeights`, `nSets`, `checkSets`, `fixDataStructure`,
+  `isMultiData`, `mtd.apply`, `mtd.applyToSubset`, `mtd.mapply`, `mtd.simplify`,
+  `mtd.subset`, `mtd.rbindSelf`, `mtd.setAttr`, `mtd.setColnames`,
+  `mtd.colnames`, `goodGenes`, `goodSamples`, `goodSamplesGenes`, `goodGenesMS`,
+  `goodSamplesMS`, `goodSamplesGenesMS`, `replaceMissing`, `imputeByModule`,
+  `nPresent`, `stdErr`, `corPvalueFisher`, `corPvalueStudent`,
+  `collectGarbage`, `initProgInd`, `updateProgInd`, `spaste`, `prepComma`,
+  `prependZeros`, `prependZeros.int`, `multiUnion`, `multiIntersect`,
+  `multiGSub`, `multiSub`, `multiGrep`, `multiGrepl`, `shortenStrings`,
+  `signifNumeric`, `vectorizeMatrix`, `lowerTri2matrix`, `transposeBigData`,
+  `keepCommonProbes`, `allowWGCNAThreads`, `disableWGCNAThreads`,
+  `enableWGCNAThreads`, `WGCNAnThreads`, `blockSize`, `allocateJobs`.
 
-This is where the port earns its keep. `docs/estimates.md` already carries the
-forward estimates — dense adjacency at p=10⁴ is ~800 MB, dense TOM ~3.3e11 flop.
-Blockwise exists to make both tractable, so estimate-then-measure *is* the
-deliverable as much as the code. Predict peak memory as a function of block
-size and confirm it no longer scales with p.
+Threading maps to `Threads.nthreads()` queries and tasks over blocks; document
+that rather than emulating R's process clusters.
 
-Design note: WGCNA's threading controls assume a single-threaded C core plus
-`nThreads` blocks. Julia is already threaded, so the honest mapping is blocks →
-tasks, and `allowWGCNAThreads` becomes a `Threads.nthreads()` query. Document
-that rather than emulating the R semantics literally.
+### Phase 2 — simulators, network variants, module merging
 
-**M10 — consensus and module preservation** (~35)
+Simulators come early because they supply module-structured inputs for
+everything after them.
 
-`consensusCalculation`, `hierarchicalConsensusCalculation`,
-`simpleConsensusCalculation`, `simpleHierarchicalConsensusCalculation`
-(`consensusCalculations.R`); `newConsensusTree`, `consensusTreeInputs`,
-`newConsensusOptions`, `newCorrelationOptions`, `newNetworkOptions`,
-`newBlockInformation`, `individualTOMs`, `hierarchicalConsensusTOM`,
-`consensusDissTOMandTree` (`consensusTOM.R`, `consensusDissTOMandTree.R`);
-`consensusRepresentatives`, `selectFewestConsensusMissing`
-(`consensusRepresentatives.R`); `hierarchicalConsensusModules`,
-`pruneConsensusModules`, `pruneAndMergeConsensusModules`
-(`hierarchicalConsensusModules.R`); `sampledBlockwiseModules`,
-`sampledHierarchicalConsensusModules`; and `modulePreservation` — which is a
-single public entry point over 18 R functions, so budget for the internals.
+- `simulateEigengeneNetwork`, `simulateModule`, `simulateSmallLayer`,
+  `simulateDatExpr`, `simulateMultiExpr`, `simulateDatExpr5Modules`.
+- `signumAdjacencyFunction`, `sigmoidAdjacencyFunction`, `unsignedAdjacency`,
+  `GTOMdist`, `vectorTOM`, `subsetTOM`, `TOMsimilarityFromExpr`, `clusterCoef`,
+  `nearestNeighborConnectivity`, `nearestNeighborConnectivityMS`.
+- `multiSetMEs`, `mergeCloseModules`, `dynamicMergeCut`,
+  `moduleMergeUsingKME`, `propVarExplained`, `addTraitToMEs`,
+  `multiData.eigengeneSignificance`, `hubGeneSignificance`, `alignExpr`.
+- `branchSplit`, `branchSplit.dissim`, `branchSplitFromStabilityLabels`,
+  `branchSplitFromStabilityLabels.prediction`,
+  `branchSplitFromStabilityLabels.individualFraction`,
+  `mtd.branchEigengeneDissim`.
 
-Depends on M5–M9. The dominant correctness risk is **R's RNG**: consensus
-construction and pruning draw random subsets, and R's stream is not reproducible
-in Julia. The harness already solves this — have R publish its draws as a
-reference input, exactly as `linkage_input` works today. Apply that pattern
-consistently instead of re-deriving it per function.
+### Phase 3 — blockwise construction, one data set
 
-**M11 — branch splitting, stability labels, alignment, simulators** (~18)
+- `projectiveKMeans`, `sizeRestrictedClusterMerge`, `blockwiseModules`,
+  `recutBlockwiseTrees`, `blockwiseIndividualTOMs`, `newBlockwiseData`,
+  `mergeBlockwiseData`, `addBlockToBlockwiseData`, `BD.actualFileNames`,
+  `BD.nBlocks`, `BD.blockLengths`, `BD.getMetaData`, `BD.getData`,
+  `BD.checkAndDeleteFiles`, `sampledBlockwiseModules`.
 
-`branchSplit`, `branchSplitFromStabilityLabels` (+ `.individualFraction`,
-`.prediction`), `branchEigengeneSimilarity`/`Dissim`,
-`hierarchicalBranchEigengeneDissim` (`branchSplit.R`); `coClustering`,
-`conformityDecomposition`; `cutreeStatic`, `cutreeStaticColor`,
-`dynamicMergeCut` (all four in `Functions.R`); and the alignment/simulation
-group `alignExpr`, `accuracyMeasures`, `simulateDatExpr`,
-`simulateDatExpr5Modules`, `simulateEigengeneNetwork`, `simulateModule`,
-`simulateMultiExpr`, `simulateSmallLayer`.
+`blockwiseModules` is the main user entry point: when it matches R end to end
+on simulated data with a fixed seed, the common single-set workflow is done.
+Predict peak memory as a function of block size before measuring it; dense
+adjacency at p = 10^4 is about 800 MB.
 
-Note these three *are* in the 1.74 API despite being dynamicTreeCut functions:
-WGCNA imports and re-exports `dynamicMergeCut` and `cutreeStatic` from
-`Functions.R`, so they are legitimate port targets on top of the M4 primitives.
+### Phase 4 — consensus
 
-Worth pulling the simulators earlier than their slot even so: they generate
-realistic, tie-free, module-structured input, which makes them the best
-available fixture source for stress-testing M5–M10.
+- `newConsensusTree`, `consensusTreeInputs`, `newConsensusOptions`,
+  `newCorrelationOptions`, `newNetworkOptions`, `newBlockInformation`.
+- `consensusCalculation`, `hierarchicalConsensusCalculation`,
+  `simpleConsensusCalculation`, `simpleHierarchicalConsensusCalculation`,
+  `individualTOMs`, `hierarchicalConsensusTOM`, `consensusTOM`,
+  `consensusDissTOMandTree`.
+- `consensusProjectiveKMeans`, `blockwiseConsensusModules`,
+  `recutConsensusTrees`, `hierarchicalMergeCloseModules`,
+  `hierarchicalConsensusModules`, `pruneConsensusModules`,
+  `pruneAndMergeConsensusModules`, `sampledHierarchicalConsensusModules`.
+- `consensusKME`, `hierarchicalConsensusKME`, `selectFewestConsensusMissing`,
+  `consensusRepresentatives`.
+- Then the three functions that throw today.
 
-**M12 — the numeric and screening tail** (~20)
+### Phase 5 — preservation and comparison
 
-`AFcorMI`, `mutualInfoAdjacency`, `entropyOfCountData`, `cor1`, `corFast`,
-`networkConcepts`, `conformityBasedNetworkConcepts`,
-`fundamentalNetworkConcepts`, `adjacency.polyReg`, `adjacency.splineReg`,
-`coxRegressionResiduals`, `populationMeansInAdmixture`,
-`proportionsInAdmixture`, `accuracyMeasures`.
+- `modulePreservation` (890 lines, 18 functions in its file),
+  `coClustering`, `coClustering.permutationTest`, `randIndex`,
+  `accuracyMeasures`, `correlationPreservation`, `setCorrelationPreservation`,
+  `preservationNetworkConnectivity`.
 
-Small, independent, and the natural place to absorb one-off functions as they
-turn up rather than scheduling them deliberately.
+Permutations dominate the cost, O(nPerm * p^2 * n). Write the estimate first.
 
-**M13 — enrichment** (~3, one deprecation)
+### Phase 6 — screening and numeric tail
 
-`GOenrichmentAnalysis` is **deprecated upstream**: the 1.74 source ships it as a
-one-line `stop()` redirecting callers to `anRichment::enrichmentAnalysis.Entrez`
-on GitHub. Per the standing decision, port the *stub behavior* — Julia raises an
-error carrying the same message and pointer, rather than inventing a real
-enrichment implementation the oracle could never check. Mark it deprecated in the
-docstring so the port does not read as an endorsement.
-`userListEnrichment` and `returnGeneSetsAsList` are real but thin.
+- `standardScreeningNumericTrait`, `standardScreeningCensoredTime`,
+  `metaZfunction`, `metaAnalysis`, `rankPvalue`, `qvalue.restricted`,
+  `corPredictionSuccess`, `relativeCorPredictionSuccess`, `networkScreening`,
+  `networkScreeningGS`, `automaticNetworkScreening`,
+  `automaticNetworkScreeningGS`, `coxRegressionResiduals`.
+- `conformityDecomposition`, `networkConcepts`,
+  `conformityBasedNetworkConcepts`, `fundamentalNetworkConcepts`,
+  `adjacency.polyReg`, `adjacency.splineReg`, `mutualInfoAdjacency`, `AFcorMI`,
+  `populationMeansInAdmixture`, `proportionsInAdmixture`.
+- `binarizeCategoricalVariable`, `binarizeCategoricalColumns`,
+  `binarizeCategoricalColumns.forRegression`,
+  `binarizeCategoricalColumns.forPlots`, `binarizeCategoricalColumns.pairwise`,
+  `convertNumericColumnsToNumeric`, `factorizeNonNumericColumns`.
+- `userListEnrichment`, `returnGeneSetsAsList`, and `GOenrichmentAnalysis`,
+  which upstream reduced to an error pointing at `anRichment`: port that error.
 
-**M14 — plotting and verbose IO** (~15)
+External needs: Cox regression (R `survival`), concordance (`Hmisc`), and
+natural splines. `mutualInfoAdjacency` cannot be oracle-tested until `infotheo`,
+`minet` and `entropy` are installed in R; they are missing here.
 
-`labeledHeatmap`, `labelPoints`, `plotMat`, `stratifiedBarplot`,
-`verboseIplot`, `ztransf`, the `heatmapWithLegend` internals.
+### Phase 7 — plotting (Makie)
 
-Deliberately last and deliberately small: this target contains almost no
-plotting. What exists is mostly one real entry point (`labeledHeatmap`) plus
-internals. Target is Makie.jl per the project rules. Scope question worth
-settling early: is parity of output *format* wanted, or just a Makie equivalent
-showing the same information? For a Julia port the latter is usually right.
+Use a package extension, so the core does not depend on Makie. Test the computed
+data (colors, positions, labels), not pixels.
 
-### Cross-cutting, not milestones
+- Colors and labels, gated normally: `numbers2colors`, `formatLabels`,
+  `greenBlackRed`, `greenWhiteRed`, `redWhiteGreen`, `blueWhiteRed`,
+  `displayColors`.
+- Trees and heatmaps: `plotDendroAndColors`, `plotColorUnderTree`,
+  `plotOrderedColors`, `plotClusterTreeSamples`, `TOMplot`,
+  `plotNetworkHeatmap`, `labeledHeatmap`, `labeledHeatmap.multiPage`,
+  `labeledBarplot`, `plotEigengeneNetworks`, `plotMEpairs`, `plotCor`, `plotMat`.
+- Statistics plots: `scaleFreePlot`, `plotModuleSignificance`,
+  `verboseScatterplot`, `verboseBoxplot`, `verboseBarplot`, `verboseIplot`,
+  `stratifiedBarplot`, `plotMultiHist`, `kMEcomparisonScatterplot`,
+  `labelPoints`, `addErrorBars`, `addGrid`, `addGuideLines`, `sizeGrWindow`.
 
-- **The fastcluster tie gap (M3).** Closed for the six NN-chain/MST methods
-  by porting fastcluster's algorithms. Still open, and pinned, for
-  `centroid`/`median`; the fix is a port of `generic_linkage` (binary heap over
-  nearest-neighbour candidates), which would also make them O(n^2). WGCNA does
-  not use them. Blocks nothing else.
-- **R RNG parity.** Affects M10 and M12. Mitigation is already established:
-  R publishes its draws as a reference input.
-- **The `multiData` representation.** Decided in M5, load-bearing for M10.
-- **S3 to Julia, generally.** This target leans on S3 dispatch and data.frame
-  attributes throughout. Each milestone should state the Julia representation it
-  chose, because retrofitting one later is expensive.
-- **The 170 dotted helpers.** Not API, but many are the interesting parts of
-  public functions. Track them inside their parent milestone's effort rather
-  than as separate work.
+### Open questions for the user
 
-### Effort shape
+The default is what happens without an answer.
 
-By function count the remaining 229 are dominated by `Functions.R` (121), which
-splits across M5 and M6. M5 is the single largest milestone and the critical
-path. M9 and M10 are large but mostly mechanical given M5–M8. M12 is a long tail
-of small independent functions. M13 and M14 are small, and M13 is partly a stub
-in the source to begin with.
+1. How to carry gene and sample names. Default, followed in Phase 0: optional
+   keyword arguments on plain matrices (`geneNames`, `nodeNames`, `rowNames`), and
+   names stored in `DataSet`.
+2. May R packages `infotheo`, `minet` and `entropy` be installed for the
+   mutual-information oracle? Default: leave `mutualInfoAdjacency` and
+   `AFcorMI` until last.
 
-M5 and M6 together are what turn "I have a network and a partition" into
-"modules I can compare", which is the precondition for everything after them.
+### Loose ends
+
+- `centroid`/`median` tie-breaking needs a port of fastcluster's
+  `generic_linkage`. WGCNA itself uses `average`, so nothing waits on it.
+- `hclust` checks `labels` length only after clustering; move it up front.
+- `git worktree list` shows `m7` as prunable (its directory is gone) and `m8` as
+  still present. Both branches are kept; `m8` is merged.
+- `test/benchmark/data/` holds eight untracked generated files. Ignore or
+  delete them, but do not commit them by accident.

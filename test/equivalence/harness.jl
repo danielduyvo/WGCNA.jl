@@ -90,4 +90,47 @@ function check_strings(f, key::AbstractString)
     compare_strings(A, B)
 end
 
+"""
+    loadcases(family) -> Dict{case, Dict{field, Array}}
+
+Read `ref/<family>.tsv`, written by the generators that source `refio.R`.
+"""
+function loadcases(family::AbstractString)
+    out = Dict{String,Dict{String,Array}}()
+    for line in eachline(joinpath(REFDIR, family * ".tsv"))
+        case, field, kind, dims, body = split(line, '\t')
+        d = parse.(Int, split(dims, 'x'))
+        cells = prod(d) == 0 ? SubString{String}[] : split(body, '|')
+        num(s) = s == "NA" || s == "NaN" ? NaN : parse(Float64, s)
+        v = kind == "s" ? String.(cells) : Float64[num(s) for s in cells]
+        get!(out, String(case), Dict{String,Array}())[String(field)] = reshape(v, d...)
+    end
+    out
+end
+
+"""
+    matches(got, ref; rtol=1e-9, atol=1e-11) -> Bool
+
+Whether `got` equals a reference array: same entry count, NaN only where R has NA, each
+number within tolerance, strings identical. Prints the worst entry on failure.
+"""
+function matches(got, ref::AbstractArray; rtol::Real=1e-9, atol::Real=1e-11)
+    g = got isa AbstractArray ? vec(collect(got)) : [got]
+    r = vec(ref)
+    if length(g) != length(r)
+        println("    length ", length(g), " but R has ", length(r))
+        return false
+    end
+    eltype(r) <: AbstractString && return _report(g, r, findall(string.(g) .!= r))
+    g = Float64.(g)
+    bad(a, b) = isnan(a) != isnan(b) || (!isnan(a) && a != b && !(abs(a - b) <= max(atol, rtol * abs(b))))
+    _report(g, r, findall(bad.(g, r)))
+end
+function _report(g, r, bad)
+    isempty(bad) && return true
+    i = bad[1]
+    println("    ", length(bad), " of ", length(r), " entries differ; first at ", i, ": ", g[i], " but R has ", r[i])
+    false
+end
+
 end # module

@@ -1,26 +1,3 @@
-# Hypergeometric upper-tail (phyper lower.tail=FALSE), optionally log.
-function _phyper_upper(q::Int, m::Int, n::Int, k::Int; logp::Bool=false)
-    lo = q + 1
-    hi = min(m, k)
-    if lo > hi
-        return logp ? -Inf : 0.0
-    end
-    # compute probabilities in log space
-    total = binomial(m + n, k)
-    tail = 0.0
-    for i in lo:hi
-        if i < 0 || i > m || (k - i) < 0 || (k - i) > n
-            continue
-        end
-        tail += binomial(m, i) * binomial(n, k - i) / total
-    end
-    if logp
-        return tail > 0 ? log(tail) : -Inf
-    else
-        return tail
-    end
-end
-
 function overlapTable(labels1, labels2; na_rm::Bool=true, ignore=nothing,
                      levels1=nothing, levels2=nothing, log_p::Bool=false)
     l1 = collect(labels1)

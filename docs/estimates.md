@@ -426,6 +426,33 @@ Reading:
 Reproduce: `Rscript test/benchmark/bench_modulecolor.R <p> <nmod>` then
 `julia --project=. test/benchmark/bench_modulecolor.jl <p> <nmod>`.
 
+## Phase 0: `impute_knn` and the correlation slow path (measured)
+
+`impute_knn` is O(q p n): each of `q` incomplete rows is compared with all `p` rows over `n`
+columns. Input is Gaussian with 2% missing; best of 3; Apple M1, one thread.
+
+| p x n | q | R (ms) | Julia (ms) |
+|---|---|---|---|
+| 500 x 50 | 319 | 8 | 6.5 |
+| 1000 x 50 | 639 | 34 | 25 |
+| 1000 x 100 | 867 | 87 | 52 |
+| 1500 x 100 | 1284 | 198 | 106 |
+
+From the first row to the last, q p n grows 24x and Julia's time 16x, so fixed costs still
+show at the small end. The first version was about 1.4x *slower* than R: its missing-value
+mask was a `BitMatrix`, which kept the distance loop from vectorizing.
+
+`bicor` with missing data stays the slow case: 1500 columns, 100 rows and 1% missing take
+4.6 s, against 9 ms for complete data, because nearly every pair is re-standardized. It is
+single-threaded, and is the obvious candidate for threading.
+
+### Mutation testing
+
+26 mutations to the discrete and tie rules of the Phase 0 functions (tie order, strict
+versus inclusive cutoffs, fold sizes, hub normalization, the upstream quirks): all 26 caught.
+Three survived the first corpora (two-gene hub score, the 90% missing filter in
+`collapseRows`, `qvalue`'s `>= lambda`), and cases were added for them.
+
 ## Scaling notes for later milestones (estimates, not yet measured)
 
 | Operation | Complexity | Note |

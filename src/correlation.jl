@@ -196,10 +196,10 @@ function _basic2varCor(x::AbstractVector{Float64}, y::AbstractVector{Float64})
             syy += yv * yv
         end
     end
-    n == 0 && return 0.0, true
+    n == 0 && return NaN, true
     varx = sxx - sx * sx / n
     vary = syy - sy * sy / n
-    (varx == 0 || vary == 0) && return 0.0, true
+    (varx == 0 || vary == 0) && return NaN, true
     return (sxy - sx * sy / n) / sqrt(varx * vary), false
 end
 
@@ -283,7 +283,7 @@ function cor(X::AbstractMatrix{Float64};
     # Slow path: any pair where at least one column has NAs is recomputed
     # pairwise-complete (C: maxDiffNA = quick*nr = 0 at quick = 0).
     if hasNA
-        maxDiffNA = Int(quick * nr)
+        maxDiffNA = trunc(Int, quick * nr)
         @inbounds for i in 1:nc
             invalid[i] && continue
             for j in (i + 1):nc
@@ -321,86 +321,87 @@ function bicor(X::AbstractMatrix{Float64};
                robustX::Bool=true)
     nr, nc = size(X)
     (nr == 0 || nc == 0) && throw(ArgumentError("'X' has a zero dimension."))
-    quick < 0 && throw(ArgumentError("quick must be non-negative."))
-    hasNA = any(isnan, X)
-    if use == "all.obs" && hasNA
-        throw(ArgumentError("Missing values present in input. Consider use = \"pairwise.complete.obs\"."))
-    end
-    use in ("all.obs", "pairwise.complete.obs") ||
-        throw(ArgumentError("Unrecognized use=\"$use\"."))
+    fallback = _bicor_args(use, maxPOutliers, pearsonFallback, quick, any(isnan, X))
+    robustX || return cor(X; use=use, quick=quick)      # as the R wrapper does
     mpo = Float64(maxPOutliers)
-    (mpo < 0 || mpo > 1) && throw(ArgumentError("maxPOutliers must be between 0 and 1."))
-    fallback = pearsonFallback == "none" ? 1 :
-               pearsonFallback == "individual" ? 2 :
-               pearsonFallback == "all" ? 3 :
-               throw(ArgumentError("Unrecognized pearsonFallback=\"$pearsonFallback\"."))
-
-    # Prepare columns.
-    M = Matrix{Float64}(undef, nr, nc)
-    invalid = falses(nc)
-    nNA = zeros(Int, nc)
-    if robustX
-        @inbounds for j in 1:nc
-            rc, nna, nmed, _ = _prepareColBicor(view(X, :, j), mpo, fallback)
-            M[:, j] = rc
-            nNA[j] = nna
-            invalid[j] = nmed
-        end
-    else
-        @inbounds for j in 1:nc
-            rc, nna, nmean = _prepareColCor(view(X, :, j))
-            M[:, j] = rc
-            nNA[j] = nna
-            invalid[j] = nmean
-        end
-    end
-
-    # Fast path.
+    PX = _bicor_prepare(X, mpo, fallback)
     R = Matrix{Float64}(undef, nc, nc)
-    mul!(R, transpose(M), M)
-
-    # Slow path: recompute pairs whose missing pattern differs from the
-    # per-column one (C: union NA count exceeds a column's own by > maxDiffNA).
-    if hasNA
-        maxDiffNA = Int(quick * nr)
-        @inbounds for i in 1:nc
-            invalid[i] && continue
-            for j in (i + 1):nc
-                invalid[j] && continue
-                xx = Vector{Float64}(undef, nr)
-                yy = Vector{Float64}(undef, nr)
-                nNAx = 0
-                nNAy = 0
-                for k in 1:nr
-                    a = X[k, i]
-                    b = X[k, j]
-                    aNA = isnan(a)
-                    bNA = isnan(b)
-                    if aNA
-                        b = NaN
-                    elseif bNA
-                        a = NaN
-                    end
-                    uNA = aNA || bNA          # cross-masked => union of NAs
-                    nNAx += uNA ? 1 : 0
-                    nNAy += uNA ? 1 : 0
-                    xx[k] = a
-                    yy[k] = b
-                end
-                if (nNAx - nNA[i] > maxDiffNA) || (nNAy - nNA[j] > maxDiffNA)
-                    xxx = (nNAx - nNA[i] > maxDiffNA) ?
-                          _prepareColBicor(xx, mpo, fallback)[1] : M[:, i]
-                    yyy = (nNAy - nNA[j] > maxDiffNA) ?
-                          _prepareColBicor(yy, mpo, fallback)[1] : M[:, j]
-                    s = 0.0
-                    for k in 1:nr
-                        s += xxx[k] * yyy[k]
-                    end
-                    R[i, j] = s
-                end
-            end
+    mul!(R, transpose(PX.M), PX.M)
+    if any(>(0), PX.nNA)
+        maxDiffNA = trunc(Int, quick * nr)
+        w = _BicorPairBuffers(nr)
+        for i in 1:nc, j in (i + 1):nc
+            _bicor_pair!(R, i, j, X, X, PX, PX, mpo, maxDiffNA, w)
         end
     end
+    _finalize!(R, PX.invalid)
+end
 
-    _finalize!(R, invalid)
+function _bicor_args(use, maxPOutliers, pearsonFallback, quick, hasNA)
+    use in ("all.obs", "pairwise.complete.obs") ||
+        throw(ArgumentError("Unrecognized use=\"$use\"; expected \"all.obs\" or \"pairwise.complete.obs\"."))
+    use == "all.obs" && hasNA &&
+        throw(ArgumentError("Missing values present in input. Consider use = \"pairwise.complete.obs\"."))
+    0 <= maxPOutliers <= 1 || throw(ArgumentError("maxPOutliers must be between 0 and 1."))
+    quick < 0 && throw(ArgumentError("quick must be non-negative."))
+    i = findfirst(==(pearsonFallback), ("none", "individual", "all"))
+    i === nothing && throw(ArgumentError("Unrecognized pearsonFallback=\"$pearsonFallback\"."))
+    i
+end
+
+# Column preparation for one side. `fallback` holds the C codes: 1 none, 2 individual,
+# 3 all, 4 Pearson for every column. With 3, any zero MAD switches the whole side to 4;
+# the pairwise recalculation cannot redo everything, so there an unused 3 becomes 2.
+function _bicor_prepare(X::AbstractMatrix{Float64}, mpo::Float64, fallback::Int)
+    nr, nc = size(X)
+    M = Matrix{Float64}(undef, nr, nc)
+    nNA = zeros(Int, nc)
+    invalid = falses(nc)
+    for j in 1:nc
+        rc, nNA[j], invalid[j], zeroMAD = _prepare_column(view(X, :, j), mpo, fallback)
+        fallback == 3 && zeroMAD && return _bicor_prepare(X, mpo, 4)
+        M[:, j] = rc
+    end
+    (M=M, nNA=nNA, invalid=invalid, fallback=fallback == 3 ? 2 : fallback)
+end
+
+function _prepare_column(col, mpo::Float64, fallback::Int)
+    fallback == 4 || return _prepareColBicor(col, mpo, fallback)
+    rc, nna, bad = _prepareColCor(col)
+    rc, nna, bad, false
+end
+
+struct _BicorPairBuffers
+    x::Vector{Float64}
+    y::Vector{Float64}
+end
+_BicorPairBuffers(n::Int) = _BicorPairBuffers(Vector{Float64}(undef, n), Vector{Float64}(undef, n))
+
+# Recompute one entry when masking each column by the other's missing values removes more
+# than `maxDiffNA` further observations. Undefined pairs become NaN.
+function _bicor_pair!(R, i, j, X, Y, PX, PY, mpo::Float64, maxDiffNA::Int, w::_BicorPairBuffers)
+    (PX.invalid[i] || PY.invalid[j]) && return
+    PX.nNA[i] <= maxDiffNA && PY.nNA[j] <= maxDiffNA && return
+    n = 0
+    @inbounds for k in axes(X, 1)
+        a, b = X[k, i], Y[k, j]
+        gone = isnan(a) || isnan(b)
+        n += gone
+        w.x[k] = gone ? NaN : a
+        w.y[k] = gone ? NaN : b
+    end
+    redox, redoy = n - PX.nNA[i] > maxDiffNA, n - PY.nNA[j] > maxDiffNA
+    redox || redoy || return
+    px, badx = view(PX.M, :, i), false
+    py, bady = view(PY.M, :, j), false
+    if redox
+        rc, _, badx, _ = _prepare_column(w.x, mpo, PX.fallback)
+        px = view(rc, :)
+    end
+    if redoy
+        rc, _, bady, _ = _prepare_column(w.y, mpo, PY.fallback)
+        py = view(rc, :)
+    end
+    R[i, j] = badx || bady ? NaN : dot(px, py)
+    return
 end

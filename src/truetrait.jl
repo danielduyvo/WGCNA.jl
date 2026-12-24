@@ -1,64 +1,119 @@
-# TrueTrait (M7) - core path (no datXtest, no LeaveOneOut CV, no addLinearModel).
+# TrueTrait (R/TrueTrait.R): estimate a trait from noisy surrogates (Klemera 2006).
 
-function TrueTrait(datX::AbstractMatrix{<:Real}, y::AbstractVector{<:Real};
-                  corFnc::Function=bicor, corOptions::AbstractString="use = 'pairwise.complete.obs'",
-                  skipMissingVariables::Bool=true)
-    X = Matrix{Float64}(datX)
-    nr, nc = size(X)
-    no_obs = nr
-    yv = Float64.(y)
-    length(yv) != nr && throw(ArgumentError("rows of datX must match length of y."))
-    if no_obs == 1
-        return (datEstimates=(y=yv, y_true1=yv, y_true2=yv, y_true3=yv),
-                SD_ytrue2=NaN, SD_ytrue3=NaN)
+# y.true1 and y.true2 for scaled surrogates `Z` (rows are samples).
+function _truetrait_estimates(Z::Matrix{Float64}, w::Vector{Float64}, skipMissing::Bool)
+    skipMissing || return (vec(mean(Z; dims=2)), Z * w)
+    y1 = [_mean_narm(r) for r in eachrow(Z)]
+    y2 = map(eachrow(Z)) do r
+        ok = .!isnan.(r)
+        s = sum(w[ok])
+        sum(r[ok] .* (w[ok] ./ s))
     end
-    restNonMissingY = .!isnan.(yv)
-    if sum(restNonMissingY) <= 3
-        # not enough data
-        return (datEstimates=(y=yv, y_true1=fill(NaN,nr), y_true2=fill(NaN,nr), y_true3=fill(NaN,nr)),
-                SD_ytrue2=NaN, SD_ytrue3=NaN)
+    (y1, y2)
+end
+
+# coef(lm(datX ~ y)): intercept and slope per column, on rows complete throughout.
+function _truetrait_coef(X, y)
+    ok = [!isnan(y[i]) && !any(isnan, view(X, i, :)) for i in axes(X, 1)]
+    any(ok) || throw(ArgumentError("no sample has complete data in datX and y."))
+    B = _lm_coef(hcat(ones(count(ok)), y[ok]), X[ok, :])
+    (B[1, :], B[2, :])
+end
+
+"""
+    TrueTrait(datX, y; datXtest=nothing, corFnc="bicor", corOptions=(;),
+              LeaveOneOut_CV=false, skipMissingVariables=true, addLinearModel=false,
+              variableNames=nothing)
+
+Returns a NamedTuple with `datEstimates` (`y`, `y_true1`..`y_true3`, and `y_lm` with
+`addLinearModel`), `SD_ytrue2`, `SD_ytrue3`, `datVariableInfo`, and, when requested,
+`datEstimatestest` and `datEstimates_LeaveOneOut_CV`.
+"""
+function TrueTrait(datX::AbstractMatrix{<:Real}, y::AbstractVector{<:Real}; datXtest=nothing,
+                   corFnc="bicor", corOptions=NamedTuple(), LeaveOneOut_CV::Bool=false,
+                   skipMissingVariables::Bool=true, addLinearModel::Bool=false, variableNames=nothing)
+    X, yv = Matrix{Float64}(datX), Float64.(y)
+    n, p = size(X)
+    n == length(yv) || throw(ArgumentError("The number of rows of datX does not correspond to the length of y."))
+    n > 1 || throw(ArgumentError("TrueTrait needs more than one observation."))
+    Xt = datXtest === nothing ? nothing : Matrix{Float64}(datXtest)
+    Xt === nothing || size(Xt, 2) == p ||
+        throw(ArgumentError("the number of variables in the test data is not the same as in the training data."))
+    assoc = _assoc_function(corFnc, corOptions)
+    enough = count(!isnan, yv) > 3
+    nas(k) = fill(NaN, k)
+    zscale(M, c, s) = (M .- c') ./ s'
+
+    center, slope, weights = nas(p), nas(p), nas(p)
+    y1, y2, y3 = nas(n), nas(n), nas(n)
+    sd2 = sd3 = NaN
+    if enough
+        r = vec(assoc(X, _colmat(yv)))
+        center, slope = _truetrait_coef(X, yv)
+        vy = _var_narm(yv)
+        w0 = r .^ 2 ./ ((1 .- r .^ 2) .* vy)
+        weights = w0 ./ sum(w0)
+        Z = zscale(X, center, slope)
+        y1, y2 = _truetrait_estimates(Z, weights, skipMissingVariables)
+        rc = sum(r .^ 2 ./ sqrt.(1 .- r .^ 2)) / sum(abs.(r) ./ sqrt.(1 .- r .^ 2))
+        any(isnan, X) && @warn "datX contains missing values; imputing them before running this function is recommended."
+        s2 = _var_narm(y2 .- yv) - (1 - rc^2) / rc^2 * vy / p
+        y3 = (Z * w0 .+ yv ./ s2) ./ (sum(w0) + 1 / s2)
+        y3 = ifelse.(isnan.(y3), yv, y3)
+        sd2 = sqrt(1 - rc^2) / rc * sqrt(vy / p)
+        sd3 = _sqrt_nan(sd2^2 / (1 + sd2^2 / s2))
     end
-    # cor between each column and y
-    rVector = [bicor(hcat(X[:, j], yv))[1, 2] for j in 1:nc]
-    # lm(datX ~ y): intercept and slope per column
-    center = zeros(Float64, nc); scalev = zeros(Float64, nc)
-    for j in 1:nc
-        # regress X[:,j] on y
-        A = hcat(ones(Float64, nr), yv)
-        # handle NA in y? use pairwise; assume complete
-        beta = A \ X[:, j]
-        center[j] = beta[1]; scalev[j] = beta[2]
+    est = (y=yv, y_true1=y1, y_true2=y2, y_true3=y3)
+    lm = nothing
+    if addLinearModel
+        lm = enough ? _lm_fit(X, yv) : nas(p + 1)
+        est = merge(est, (y_lm=_lm_predict(lm, X, yv),))
     end
-    # scale datX
-    Xscaled = (X .- center') ./ scalev'
-    weights0 = rVector.^2 ./ ((1 .- rVector.^2) .* var(yv; corrected=true))
-    weights = weights0 ./ sum(weights0)
-    y_true1 = vec(mean(Xscaled, dims=2))
-    y_true2 = Xscaled * weights
-    # skipMissingVariables
-    if skipMissingVariables
-        y_true1 = vec(mean(Xscaled, dims=2))  # mean with na.rm approximated by ignoring NaNs
-        # recompute with na.rm
-        y_true1 = [mean([Xscaled[i,j] for j in 1:nc if isfinite(Xscaled[i,j])]) for i in 1:nr]
-        WM = repeat(weights', nr, 1)
-        WM[isnan.(Xscaled)] .= 0.0
-        rowsums = vec(sum(WM, dims=2))
-        for i in 1:nr
-            if rowsums[i] != 0
-                WM[i, :] ./= rowsums[i]
+    out = (datEstimates=est,)
+
+    if Xt !== nothing
+        t1, t2 = enough ? _truetrait_estimates(zscale(Xt, center, slope), weights, skipMissingVariables) :
+                 (nas(n), nas(n))
+        test = (y_true1=t1, y_true2=t2)
+        addLinearModel && (test = merge(test, (y_lm=_lm_predict(lm, Xt),)))
+        out = merge(out, (datEstimatestest=test,))
+    end
+    if LeaveOneOut_CV
+        l1, l2, ll = nas(n), nas(n), nas(n)
+        for i in 1:n
+            tr = setdiff(1:n, i)
+            r = vec(assoc(X[tr, :], _colmat(yv[tr])))
+            c, s = _truetrait_coef(X[tr, :], yv[tr])
+            w0 = r .^ 2 ./ (1 .- r .^ 2)
+            a, b = _truetrait_estimates(zscale(X[i:i, :], c, s), w0 ./ sum(w0), skipMissingVariables)
+            l1[i], l2[i] = a[1], b[1]
+            if addLinearModel
+                f = _lm_fit(X[tr, :], yv[tr])
+                ll[i] = f[1] + sum(X[i, :] .* f[2:end])
             end
         end
-        Xw = Xscaled .* WM
-        y_true2 = vec(sum(Xw, dims=2))
+        loo = (y_true1=l1, y_true2=l2)
+        addLinearModel && (loo = merge(loo, (y_lm=ll,)))
+        out = merge(out, (datEstimates_LeaveOneOut_CV=loo,))
     end
-    r_char = sum(rVector.^2 ./ sqrt.(1 .- rVector.^2)) / sum(abs.(rVector) ./ sqrt.(1 .- rVector.^2))
-    SsquaredBE = var(y_true2 .- yv) - (1 - r_char^2)/r_char^2 * var(yv)/nc
-    y_true3 = (Xscaled * weights0 .+ yv ./ SsquaredBE) ./ (sum(weights0) .+ 1.0/SsquaredBE)
-    y_true3[isnan.(y_true3)] .= yv[isnan.(y_true3)]
-    SD_ytrue2 = sqrt(1 - r_char^2)/r_char * sqrt(var(yv)/nc)
-    SD_ytrue3 = SD_ytrue2 / sqrt(1 + SD_ytrue2^2/SsquaredBE)
-    datEstimates = (y=yv, y_true1=y_true1, y_true2=y_true2, y_true3=y_true3)
-    datVariableInfo = (Variable=collect(1:nc), center=center, scale=scalev, weights_y_true2=weights)
-    return (datEstimates=datEstimates, SD_ytrue2=SD_ytrue2, SD_ytrue3=SD_ytrue3,
-            datVariableInfo=datVariableInfo)
+    merge(out, (SD_ytrue2=sd2, SD_ytrue3=sd3,
+                datVariableInfo=(Variable=variableNames === nothing ? collect(1:p) : collect(variableNames),
+                                 center=center, scale=slope, weights_y_true2=weights)))
+end
+
+# R's sqrt gives NaN (with a warning) for a negative argument.
+_sqrt_nan(x) = x < 0 ? NaN : sqrt(x)
+
+# coef(lm(y ~ X)) on complete rows; aliased terms are NaN.
+function _lm_fit(X, y)
+    ok = [!isnan(y[i]) && !any(isnan, view(X, i, :)) for i in axes(X, 1)]
+    vec(_lm_coef(hcat(ones(count(ok)), X[ok, :]), _colmat(y[ok])))
+end
+
+# predict(lm): aliased terms are dropped, rows with missing values give NaN.
+function _lm_predict(b, X, y=nothing)
+    all(isnan, b) && return fill(NaN, size(X, 1))
+    pred = hcat(ones(size(X, 1)), X) * ifelse.(isnan.(b), 0.0, b)
+    y === nothing || (pred[isnan.(y)] .= NaN)
+    pred
 end

@@ -31,7 +31,8 @@ export standardColors, normalizeLabels, labels2colors, moduleNumber,
 export moduleEigengenes, ModuleEigengenes
 export removeGreyME, orderMEs, consensusOrderMEs, consensusMEDissimilarity
 export bicovWeights, bicovWeightsFromFactors, bicovWeightFactors
-export removePrincipalComponents, qvalue
+export removePrincipalComponents, qvalue, impute_knn
+export RRNG, r_runif, r_sample
 export standardScreeningBinaryTrait, TrueTrait
 export empiricalBayesLM, nearestCentroidPredictor, votingLinearPredictor
 export alignedFirstPC, branchEigengeneDissim, branchEigengeneSimilarity
@@ -50,11 +51,19 @@ export overlapTableUsingKME, collapseRows, collapseRowsUsingKME
 export MultiData, DataSet, multiData, list2multiData, multiData2list
 export pmean, pmean_fromlist, pquantile, pquantile_fromlist, pmedian, minWhichMin
 
-import LinearAlgebra: mul!, BlasInt, svd
-import Statistics: mean, cov, median
+import LinearAlgebra: mul!, BlasInt, svd, norm, lu, inv, opnorm, qr, issuccess,
+                      SingularException, cholesky, Symmetric, dot
+import Statistics: mean, cov, median, var
+import Printf
+import Printf: @sprintf
 import Random: Xoshiro
+import SpecialFunctions: beta_inc, gamma_inc
 
 include("rng.jl")
+include("rrandom.jl")
+include("rnumeric.jl")
+include("imputeknn.jl")
+include("smoothspline.jl")
 include("pretty.jl")
 include("scalefree.jl")
 include("pickhard.jl")

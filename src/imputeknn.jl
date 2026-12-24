@@ -15,6 +15,9 @@ Inherited from R: inside that split, missing entries count as 0 when clustering,
 and a cluster of `k` or fewer rows keeps those zeros as its "imputed" values. When
 column means are needed, the first kept row counts as 0 in the first column's mean.
 
+Not inherited: with `k` or fewer rows R reads outside its arrays and averages in unrelated
+values. Here such inputs use every other row as a neighbour.
+
 Complexity: O(q p n) for `q` rows with missing values among `p` rows, `n` columns.
 """
 function impute_knn(data::AbstractMatrix{<:Real}; k::Integer=10, rowmax::Real=0.5,

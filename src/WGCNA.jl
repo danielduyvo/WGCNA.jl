@@ -20,19 +20,21 @@ Source of truth for kernel semantics: `src/corFunctions-utils.c` (`prepareColCor
 module WGCNA
 
 export quantile_type7, quantile_type1, median_type7, colQuantileC_type7,
-       rowQuantileC_type7
-export cor, bicor, corAndPvalue, bicorAndPvalue
+       rowQuantileC_type7, colQuantileC, rowQuantileC
+export cor, bicor, cor1, corFast, corAndPvalue, bicorAndPvalue
 export adjacency, TOMsimilarity, TOMdist
 export dist
+export WGCNAnThreads, allowWGCNAThreads, enableWGCNAThreads, disableWGCNAThreads
+export allocateJobs, blockSize
 export hclust, cutree, HclustResult
 export cutreeDynamic, cutreeDynamicTree, cutree_hybrid
 export standardColors, normalizeLabels, labels2colors, moduleNumber,
        cutreeStatic, cutreeStaticColor, moduleColor_getMEprefix
 export moduleEigengenes, ModuleEigengenes
 export removeGreyME, orderMEs, consensusOrderMEs, consensusMEDissimilarity
-export bicovWeights, bicovWeightsFromFactors, bicovWeightFactors
+export modifiedBisquareWeights, bicovWeights, bicovWeightsFromFactors, bicovWeightFactors
 export removePrincipalComponents, qvalue, impute_knn
-export RRNG, r_runif, r_sample
+export RRNG, r_runif, r_sample, r_rnorm, r_rexp, normalize_quantiles
 export standardScreeningBinaryTrait, TrueTrait
 export empiricalBayesLM, nearestCentroidPredictor, votingLinearPredictor
 export alignedFirstPC, branchEigengeneDissim, branchEigengeneSimilarity
@@ -49,7 +51,16 @@ export chooseOneHubInEachModule, chooseTopHubInEachModule, orderBranchesUsingHub
 export exportNetworkToVisANT, exportNetworkToCytoscape
 export overlapTableUsingKME, collapseRows, collapseRowsUsingKME
 export MultiData, DataSet, multiData, list2multiData, multiData2list
-export pmean, pmean_fromlist, pquantile, pquantile_fromlist, pmedian, minWhichMin
+export checkSets, nSets, isMultiData, fixDataStructure, keepCommonProbes
+export mtd_apply, mtd_applyToSubset, mtd_mapply, mtd_simplify, mtd_subset, mtd_rbindSelf,
+       mtd_setAttr, mtd_setColnames, mtd_colnames
+export pmean, pmean_fromlist, pmean_fromList, pquantile, pquantile_fromlist, pquantile_fromList,
+       pmedian, minWhichMin, pminWhich_fromList
+export goodGenes, goodSamples, goodSamplesGenes, goodGenesMS, goodSamplesMS, goodSamplesGenesMS
+export nPresent, stdErr, corPvalueFisher, corPvalueStudent, collectGarbage
+export replaceMissing, imputeByModule, vectorizeMatrix, lowerTri2matrix, transposeBigData, signifNumeric
+export spaste, prepComma, prependZeros, prependZeros_int, multiUnion, multiIntersect
+export multiGSub, multiSub, multiGrep, multiGrepl, shortenStrings, initProgInd, updateProgInd
 
 import LinearAlgebra: mul!, BlasInt, svd, norm, lu, inv, opnorm, qr, issuccess,
                       SingularException, cholesky, Symmetric, dot
@@ -57,7 +68,7 @@ import Statistics: mean, cov, median, var
 import Printf
 import Printf: @sprintf
 import Random: Xoshiro
-import SpecialFunctions: beta_inc, gamma_inc
+import SpecialFunctions: beta_inc, gamma_inc, erfc
 
 include("rng.jl")
 include("rrandom.jl")
@@ -69,8 +80,11 @@ include("scalefree.jl")
 include("pickhard.jl")
 include("picksoft.jl")
 include("quantile.jl")
+include("threads.jl")
+include("textutils.jl")
+include("smallutils.jl")
+include("normquantiles.jl")
 include("correlation.jl")
-include("corcross.jl")
 include("corandpvalue.jl")
 include("bicovweights.jl")
 include("removepc.jl")
@@ -80,6 +94,8 @@ include("truetrait.jl")
 include("empiricalbayeslm.jl")
 include("nearestcentroid.jl")
 include("votinglinear.jl")
+include("multidata.jl")
+include("goodgenes.jl")
 include("network.jl")
 include("distances.jl")
 include("hclust.jl")
@@ -91,7 +107,6 @@ include("moduleeigengenes.jl")
 include("moduleorder.jl")
 include("consensusme.jl")
 include("branchsplit.jl")
-include("multidata.jl")
 include("rgcolors.jl")
 include("matchlabels.jl")
 include("crosscor.jl")

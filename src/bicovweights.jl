@@ -113,3 +113,54 @@ function bicovWeightsFromFactors(u::AbstractMatrix{<:Real}; defaultWeight::Real=
     weights[.!isfinite.(weights)] .= defaultWeight
     return weights
 end
+
+"""
+    modifiedBisquareWeights(x; removedCovariates=nothing, pearsonFallback=true, maxPOutliers=0.05,
+        outlierReferenceWeight=0.1, groupsForMinWeightRestriction=nothing, minWeightInGroups=0,
+        maxPropUnderMinWeight=1, defaultWeight=1, getFactors=false)
+
+Bisquare observation weights for the columns of `x`, computed after regressing out
+`removedCovariates`. With groups of samples and `minWeightInGroups > 0`, a column's factors
+are shrunk until no group has more than `maxPropUnderMinWeight` of its weights below that
+minimum. Returns the weights, or with `getFactors` a NamedTuple `(weights, factors,
+scaledColumns, scaleFactors)`; the last two are R's attributes, `nothing` without a
+restriction.
+
+As in R, a group of one sample is judged by the quantile over all columns, not per column.
+"""
+function modifiedBisquareWeights(x::AbstractMatrix{<:Real}; removedCovariates=nothing,
+        pearsonFallback::Bool=true, maxPOutliers::Real=0.05, outlierReferenceWeight::Real=0.1,
+        groupsForMinWeightRestriction=nothing, minWeightInGroups::Real=0,
+        maxPropUnderMinWeight::Real=1, defaultWeight::Real=1, getFactors::Bool=false)
+    X = Matrix{Float64}(x)
+    n, p = size(X)
+    if removedCovariates !== nothing
+        Z = _colmat(removedCovariates)
+        size(Z, 1) == n || throw(ArgumentError("'removedCovariates' must have as many rows as 'x'."))
+        Z = Z[:, [length(unique(_nn(c))) > 1 for c in eachcol(Z)]]
+        size(Z, 2) > 0 && (X = empiricalBayesLM(X, Z; getOLSAdjustedData=false, getFittedValues=false,
+                                                 getEBadjustedData=false).residuals_OLS)
+    end
+    factors = abs.(bicovWeightFactors(X; pearsonFallback=pearsonFallback, maxPOutliers=maxPOutliers,
+        outlierReferenceWeight=outlierReferenceWeight, defaultFactor=1 - defaultWeight))
+    g = groupsForMinWeightRestriction
+    g === nothing || length(g) == n ||
+        throw(ArgumentError("'groupsForMinWeightRestriction' must have one entry per row of 'x'."))
+    scaled = scale = nothing
+    if g !== nothing && minWeightInGroups > 0
+        maxFactor = sqrt(1 - sqrt(minWeightInGroups))
+        ref = fill(maxFactor, p)
+        for l in unique(g)
+            rows = findall(==(l), g)
+            q = 1 - maxPropUnderMinWeight
+            fq = length(rows) == 1 ? fill(quantile_type7(factors[rows[1], :], q), p) :
+                                     colQuantileC_type7(factors[rows, :], q)
+            ref .= max.(ref, fq)
+        end
+        scaled = findall(>(maxFactor), ref)
+        factors = factors ./ ref' .* maxFactor
+        scale = repeat(maxFactor ./ ref', n)
+    end
+    weights = bicovWeightsFromFactors(factors; defaultWeight=defaultWeight)
+    getFactors ? (weights=weights, factors=factors, scaledColumns=scaled, scaleFactors=scale) : weights
+end

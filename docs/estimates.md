@@ -442,9 +442,20 @@ From the first row to the last, q p n grows 24x and Julia's time 16x, so fixed c
 show at the small end. The first version was about 1.4x *slower* than R: its missing-value
 mask was a `BitMatrix`, which kept the distance loop from vectorizing.
 
-`bicor` with missing data stays the slow case: 1500 columns, 100 rows and 1% missing take
-4.6 s, against 9 ms for complete data, because nearly every pair is re-standardized. It is
-single-threaded, and is the obvious candidate for threading.
+### Phase 1 kernels (2026-12-24, Apple M1)
+
+1500 columns, 100 rows, random data; "missing" is 1% of entries. One process at a time.
+
+| Operation | R, 1 thread | R, 4 threads | Julia, 1 thread | Julia, 4 threads |
+|---|---|---|---|---|
+| `bicor`, missing | 5.85 s | 1.69 s | 3.53 s | 1.31 s |
+| `cor`, missing | - | - | 0.158 s | 0.064 s |
+| `cor` with weights, complete | 0.112 s | - | - | 0.007 s |
+| `normalize_quantiles`, 20000 x 100 | 0.40 s | - | 0.26 s | - |
+
+`bicor` with missing data re-standardizes nearly every pair, O(p^2 n) with a large constant.
+It took 4.30 s before Phase 1; in-place buffers brought 3.53 s and threads the rest. The
+result is the same for any number of threads. A dash means not measured.
 
 ### Mutation testing
 
@@ -452,6 +463,12 @@ single-threaded, and is the obvious candidate for threading.
 versus inclusive cutoffs, fold sizes, hub normalization, the upstream quirks): all 26 caught.
 Three survived the first corpora (two-gene hub score, the 90% missing filter in
 `collapseRows`, `qvalue`'s `>= lambda`), and cases were added for them.
+
+Phase 1: 38 mutations. 32 were caught at first. Four exposed gaps in the corpora (the exact
+`quick` cutoff in `bicor`, near-symmetric input to `vectorizeMatrix`, a string of exactly
+`maxLength`, a one-sample group in `modifiedBisquareWeights`); cases were added and all four
+are now caught. The other two cannot change a result: `goodGenes`' second count check and
+`bicor`'s first missing-value check are each implied by a neighbouring condition.
 
 ## Scaling notes for later milestones (estimates, not yet measured)
 

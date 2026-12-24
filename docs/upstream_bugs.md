@@ -52,7 +52,24 @@ what was meant, and Julia does what the code was for.
 | 15 | `impute:::mean.miss` | `x[imiss] <- 0` with an integer 0/1 mask zeroes `x[1,1]`, shifting the first column's mean | same |
 | 16 | `impute:::knnimp.split` | missing values count as 0 when clustering, and stay 0 in clusters of `k` rows or fewer | same |
 
-15 and 16 belong to Bioconductor `impute`, not WGCNA. 16 affects real data: any input over
+### Found in Phase 1 (2026-12-24)
+
+| # | Where | Problem | Julia |
+|---|---|---|---|
+| 17 | `impute:::knnimp` (Fortran) | with `k` or fewer rows, unused neighbour slots hold index 0, so it reads outside `x` and averages in unrelated values (the last row's entry in the previous column) | intended: every other row is a neighbour |
+| 18 | `imputeByModule` | calls `impute.knn` with the default `k=10`, so modules of 10 genes or fewer hit 17. `moduleEigengenes` caps `k` and is safe | intended |
+| 19 | `corFast` | passes `quick` and `nThreads` positionally into `weights.x`, `weights.y`; always errors | intended |
+| 20 | `mtd.applyToSubset` | uses the function `nSets` where a number is needed; always errors | intended |
+| 21 | `goodGenes` | with weights, `colWeightedVars` applies the first gene's weights to every gene | same |
+| 22 | `goodGenesMS` | compares the number of present samples with `minNGenes`, not `minNSamples` | same |
+| 23 | `corPvalueFisher` | `twoSided=FALSE` gives small p-values for negative correlations; its comment says positive | same |
+| 24 | `mtd.subset` | column names are matched in the first set only and the positions reused, so sets with differently ordered columns return the wrong genes | same, documented; `permissive=true` matches per set |
+| 25 | `mtd.subset` | `invert=TRUE` without `colIndex` errors | intended |
+| 26 | `keepCommonProbes` | errors on a single set | returns it |
+| 27 | `bicor` | `robustX=FALSE` without `y` drops `quick` and `cosine` | same |
+| 28 | `modifiedBisquareWeights` | a one-sample group is judged by a quantile across genes instead of per gene | same |
+
+15 to 17 belong to Bioconductor `impute`, not WGCNA. 16 affects real data: any input over
 `maxp` (1500) rows can come back with zeros in place of missing values.
 
 ## Julia port handling

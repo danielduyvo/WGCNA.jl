@@ -161,3 +161,7 @@ function rowQuantileC_type7(X::AbstractMatrix{Float64}, p::Real)
     end
     out
 end
+
+# R's names. The arguments and results are those of the `_type7` functions.
+const colQuantileC = colQuantileC_type7
+const rowQuantileC = rowQuantileC_type7

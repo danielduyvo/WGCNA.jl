@@ -15,11 +15,12 @@ const _TOM_DENOMS = ("min", "mean")
 # ----------------------------------------------------------------------------
 
 """
-    adjacency(datExpr; type="unsigned", power=6, corFnc="cor",
-              maxPOutliers=1, weights=nothing) -> Matrix{Float64}
+    adjacency(datExpr; selectCols=nothing, type="unsigned", power=6, corFnc="cor",
+              corOptions=(;), maxPOutliers=1, use="pairwise.complete.obs", weights=nothing,
+              distFnc=nothing, weightArgNames=(:weights_x, :weights_y)) -> Matrix{Float64}
 
-Soft-threshold adjacency matrix from a genes-by-samples expression matrix
-(observations in rows, variables in columns), matching WGCNA's `adjacency`.
+Soft-threshold adjacency matrix from a samples-by-genes expression matrix, matching
+WGCNA's `adjacency`.
 
 `type` selects the co-expression measure, applied to the correlation matrix:
 
@@ -27,60 +28,63 @@ Soft-threshold adjacency matrix from a genes-by-samples expression matrix
 - `"signed"`         -> `(1 + c) / 2`
 - `"signed hybrid"`  -> `c` with negatives replaced by 0
 - `"distance"`       -> `1 - (d / max(d))^2` from pairwise Euclidean distances
-  between variables (only valid without missing data).
+  between variables, or from `distFnc(transpose(datExpr))`.
 
-The transformed values are then raised to `power` (WGCNA's default is 6; the
-`"distance"` default is 1). `corFnc` is `"cor"` (Pearson) or `"bicor"`
-(median/MAD); `maxPOutliers` is forwarded to `bicor`.
+The transformed values are then raised to `power` (default 6, or 1 for `"distance"`).
+`corFnc` is `"cor"`, `"bicor"` (which takes `maxPOutliers`) or a function called as
+`corFnc(X[, Y]; use, corOptions...)`. `selectCols` limits the result's columns.
+
+`weights` has the shape of `datExpr` and is passed under the names in `weightArgNames`.
+Only `cor` takes weights; as in R, `bicor` with weights is an error.
 
 Complexity: O(p^2 n) for the correlation plus O(p^2) for the power transform,
 where p = number of variables and n = samples.
 """
 function adjacency(datExpr::AbstractMatrix{Float64};
-                   selectCols::Union{AbstractVector{Int},Nothing}=nothing,
+                   selectCols::Union{AbstractVector{<:Integer},Nothing}=nothing,
                    type::AbstractString="unsigned",
                    power::Union{Real,Nothing}=nothing,
-                   corFnc::AbstractString="cor",
+                   corFnc::Union{AbstractString,Function}="cor",
+                   corOptions=(;),
                    maxPOutliers::Real=1,
                    use::AbstractString="pairwise.complete.obs",
-                   weights::Union{AbstractVector{Float64},Nothing}=nothing)
+                   weights::Union{AbstractMatrix{<:Real},Nothing}=nothing,
+                   distFnc::Union{Nothing,Function}=nothing,
+                   weightArgNames=(:weights_x, :weights_y))
     type in _ADJACENCY_TYPES ||
         throw(ArgumentError("Unrecognized type=\"$type\"; expected one of $(join(_ADJACENCY_TYPES, ", "))."))
     isempty(datExpr) && throw(ArgumentError("datExpr has a zero dimension."))
     pwr = power === nothing ? (type == "distance" ? 1 : 6) : Float64(power)
-    weights !== nothing && throw(ArgumentError("Weighted adjacency is not yet supported in this port."))
+    weights = _checkAndScaleWeights(weights, datExpr; scaleByMax=false)
 
     if type == "distance"
-        selectCols !== nothing && throw(ArgumentError("selectCols cannot be used for distance adjacency."))
-        c = 1.0 .- (_distances_normalized(datExpr) .^ 2)   # R: 1 - (d/max(d))^2
-    else
-        if selectCols === nothing
-            c = if corFnc == "bicor"
-                bicor(datExpr; use = use, maxPOutliers = maxPOutliers)
-            elseif corFnc == "cor"
-                cor(datExpr; use = use)
-            else
-                throw(ArgumentError("Unrecognized corFnc=\"$corFnc\"."))
-            end
+        selectCols === nothing || throw(ArgumentError("selectCols cannot be used for distance adjacency."))
+        weights === nothing || throw(ArgumentError("weights cannot be used for distance adjacency."))
+        if distFnc === nothing
+            c = 1.0 .- (_distances_normalized(datExpr) .^ 2)   # R: 1 - (d/max(d))^2
         else
-            cols = collect(selectCols)
-            sub = datExpr[:, cols]
-            c = if corFnc == "bicor"
-                _crosscor_bicor(datExpr, sub; maxPOutliers = maxPOutliers)
-            elseif corFnc == "cor"
-                _crosscor_pearson(datExpr, sub)
-            else
-                throw(ArgumentError("Unrecognized corFnc=\"$corFnc\"."))
-            end
+            d = distFnc(permutedims(datExpr))
+            c = 1.0 .- (d ./ maximum(filter(!isnan, d))) .^ 2
         end
+    else
+        distFnc === nothing || throw(ArgumentError("distFnc needs type=\"distance\"."))
+        f = corFnc == "cor" ? cor : corFnc == "bicor" ? bicor : corFnc
+        f isa Function || throw(ArgumentError("Unrecognized corFnc=\"$corFnc\"."))
+        opts = Dict{Symbol,Any}(:use => use)
+        f === bicor && (opts[:maxPOutliers] = maxPOutliers)
+        f === bicor && weights !== nothing && throw(ArgumentError("bicor does not take weights; use corFnc=\"cor\"."))
+        if weights !== nothing
+            opts[Symbol(weightArgNames[1])] = weights
+            selectCols === nothing || (opts[Symbol(weightArgNames[2])] = weights[:, selectCols])
+        end
+        merge!(opts, Dict{Symbol,Any}(pairs(corOptions)))
+        c = selectCols === nothing ? f(datExpr; opts...) : f(datExpr, datExpr[:, selectCols]; opts...)
         if type == "unsigned"
             c = abs.(c)
         elseif type == "signed"
             c = (1.0 .+ c) ./ 2
         elseif type == "signed hybrid"
-            @inbounds for i in eachindex(c)
-                c[i] < 0 && (c[i] = 0.0)
-            end
+            c = ifelse.(c .< 0, 0.0, c)
         end
     end
     c .^ pwr

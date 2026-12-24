@@ -5,7 +5,10 @@
 function _pt_cdf(t::Real, df::Real; lower_tail::Bool=true)
     (isnan(t) || !isfinite(df) || df <= 0) && return NaN
     isinf(t) && return (t > 0) == lower_tail ? 1.0 : 0.0
-    tail = 0.5 * beta_inc(df / 2, 0.5, df / (df + t * t))[1]
+    # beta_inc returns the integral and its complement; near t = 0 only the latter's
+    # argument, t^2/(df+t^2), is represented accurately.
+    tail = 0.5 * (t * t < df ? beta_inc(0.5, df / 2, t * t / (df + t * t))[2] :
+                               beta_inc(df / 2, 0.5, df / (df + t * t))[1])
     (t > 0) == lower_tail ? 1 - tail : tail
 end
 

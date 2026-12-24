@@ -40,7 +40,7 @@ acceptance; "same output, sooner" is.
 - **Julia-native.** Scoped RNG helpers, explicit complexity notes, Makie.jl for
   plots, and no reliance on R-4.4-only syntax such as `%||%`.
 
-## Current status (2026-12-24, Phase 0 complete)
+## Current status (2026-12-24, Phases 0 and 1 complete)
 
 WGCNA 1.74 exports **274 functions**. `test/api.tsv` lists each with its state, and
 `test/structure.jl` fails when a state stops matching the package, so these counts
@@ -48,24 +48,24 @@ come from a check. Update the manifest in the same change that ports a function.
 
 | State | Count | Meaning |
 |---|---|---|
-| ported | 70 | defined and exported; argument gaps are listed below |
+| ported | 124 | defined and exported; argument gaps are listed below |
 | throws | 3 | `hierarchicalBranchEigengeneDissim`, `orderMEsByHierarchicalConsensus`, `hierarchicalConsensusMEDissimilarity`; need Phase 4 |
-| todo | 201 | no Julia definition; about 13,400 deparsed lines of R before private helpers |
+| todo | 147 | no Julia definition |
 
-The suite has 10,135 checks in three groups (see "Verification commands").
+The suite has 11,259 checks in three groups (see "Verification commands").
 
 | Milestone | Scope | Status |
 |---|---|---|
 | M0 | RNG scoping, quantiles, harness, fixtures | done |
-| M1 | `cor`, `bicor` | done; `weights`, `cosine` missing |
-| M2 | `adjacency`, `TOMsimilarity`, `TOMdist` | done; `weights` missing |
+| M1 | `cor`, `bicor` | done, including `weights`, `cosine` and threads |
+| M2 | `adjacency`, `TOMsimilarity`, `TOMdist` | done |
 | M3 | `dist`, `hclust`, `cutree` | done; `centroid`/`median` ties differ |
 | M4 | `cutreeDynamicTree`, `cutreeDynamic(method="hybrid")` | done |
 | M5 | labels, colors, eigengenes, multiData | partial |
 | M6 | eigengene comparison, branch ordering | partial; 3 functions throw |
 | M7 | p-values, trait screening, prediction | done, gated against R |
 | M8 | hubs, connectivity, thresholds, export, `collapseRows` | done, gated against R |
-| Phase 1 | `impute.knn`, `runif`/`sample`, smoothing spline | done early; the rest not started |
+| Phase 1 | shared foundations: random draws, multi-set tools, data filtering, text helpers | done, gated against R |
 
 ### What Phase 0 repaired
 
@@ -87,12 +87,19 @@ The new oracles also exposed defects in functions the audit had called usable:
 | `overlapTable` | overflowed at 400 genes | log-scale sum |
 | `pickHardThreshold` | ignored `corFnc`; similarity input crashed or changed the caller's matrix | rewritten |
 
+Phase 1 found one more: `cor` crashed on about half of all constant columns whose value is
+inexact in binary (0.1, say), because a variance rounding below zero reached `sqrt`. It now
+gives `NaN`, as R does.
+
 Correction to the previous revision: it faulted `selectBranch` and `swapTwoBranches` for
 failing on unlabelled trees. R refuses those too. The real defect was on labelled trees.
 
 ### Known gaps in ported functions
 
-- `cor`/`bicor` `weights` and `cosine`, and `adjacency` `weights`: throw.
+- `cor`: only Pearson. R passes `method="spearman"`/`"kendall"` to `stats::cor`; Julia has no
+  `method` argument.
+- `multiGSub` throws on patterns that match the empty string (other than `^` and `$`), and
+  R's `perl`/`useBytes` options are not offered. `signifNumeric` takes `fnc="signif"` or a function.
 - `votingLinearPredictor`: survival responses throw.
 - `nearestCentroidPredictor`: no `returnFactor`, which always errors in R.
 - `empiricalBayesLM`: no `initialFitFunction`; covariates must be numeric.
@@ -329,7 +336,7 @@ Follow the existing convention: `adjacency.fromSimilarity` becomes
 
 `src/rrandom.jl` reproduces R's default generator: `RRNG(seed)`, `r_runif`, `r_sample`.
 Functions that draw take `rng`, a seed or an `RRNG`, so `rng=s` matches `set.seed(s)` and
-they can be compared end to end. Still to port: `rnorm` (inversion) and `rexp`.
+they can be compared end to end. `r_rnorm` and `r_rexp` follow R as well.
 
 ### Phase 0 — make the baseline honest (done 2026-12-24)
 
@@ -340,29 +347,21 @@ still report one pass/fail per file. Traps met on the way, worth remembering:
   gives 0.15000000000000002. Build a real vector where ties matter.
 - `Dict` keys, `unique`, `sort` and `searchsorted` tell `-0.0` from `0.0`; R does not.
 
-### Phase 1 — shared foundations
+### Phase 1 — shared foundations (done 2026-12-24)
 
-- `rnorm` and `rexp` in `src/rrandom.jl`.
-- `normalize.quantiles` (oracle: the installed `preprocessCore`).
-- Gene and sample names. Julia matrices carry none, and export, hub,
-  `collapseRows` and consensus functions need them. Decide this once, here.
-- `weights` and `cosine` for `cor`/`bicor`, and `weights` for `adjacency`.
-- API: `cor1`, `corFast`, `colQuantileC`-style aliases, `pminWhich.fromList`,
-  `modifiedBisquareWeights`, `nSets`, `checkSets`, `fixDataStructure`,
-  `isMultiData`, `mtd.apply`, `mtd.applyToSubset`, `mtd.mapply`, `mtd.simplify`,
-  `mtd.subset`, `mtd.rbindSelf`, `mtd.setAttr`, `mtd.setColnames`,
-  `mtd.colnames`, `goodGenes`, `goodSamples`, `goodSamplesGenes`, `goodGenesMS`,
-  `goodSamplesMS`, `goodSamplesGenesMS`, `replaceMissing`, `imputeByModule`,
-  `nPresent`, `stdErr`, `corPvalueFisher`, `corPvalueStudent`,
-  `collectGarbage`, `initProgInd`, `updateProgInd`, `spaste`, `prepComma`,
-  `prependZeros`, `prependZeros.int`, `multiUnion`, `multiIntersect`,
-  `multiGSub`, `multiSub`, `multiGrep`, `multiGrepl`, `shortenStrings`,
-  `signifNumeric`, `vectorizeMatrix`, `lowerTri2matrix`, `transposeBigData`,
-  `keepCommonProbes`, `allowWGCNAThreads`, `disableWGCNAThreads`,
-  `enableWGCNAThreads`, `WGCNAnThreads`, `blockSize`, `allocateJobs`.
+54 functions, plus `r_rnorm`, `r_rexp` and `normalize_quantiles`. What later phases need:
 
-Threading maps to `Threads.nthreads()` queries and tasks over blocks; document
-that rather than emulating R's process clusters.
+- **Names.** Row and column names live in `DataSet.attrs[:rownames]` and `[:colnames]`;
+  `mtd_subset` and `keepCommonProbes` carry them along. Functions on plain matrices take
+  names as keyword arguments.
+- **`MultiData{T}`** holds any type, so `mtd_apply` results are `MultiData` too.
+  `mtd_simplify` turns them into an array; set names stay in `names(m)`.
+- **Threads.** `_parallel(work, n, nThreads)` in `src/threads.jl` hands out indices to tasks
+  with private buffers; `nThreads=0` means `WGCNAnThreads()`. Results must not depend on it.
+- **Small inputs to `impute_knn`.** R reads out of bounds with `k` or fewer rows (upstream
+  bug 17), so keep oracle inputs above `k` rows.
+- A constant column that is inexact in binary has a variance made of rounding noise, whose
+  sign depends on the compiler. Do not put one in a corpus.
 
 ### Phase 2 — simulators, network variants, module merging
 

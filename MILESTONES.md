@@ -40,7 +40,7 @@ acceptance; "same output, sooner" is.
 - **Julia-native.** Scoped RNG helpers, explicit complexity notes, Makie.jl for
   plots, and no reliance on R-4.4-only syntax such as `%||%`.
 
-## Current status (2026-12-25, Phases 0 to 7 complete, except two functions)
+## Current status (2026-12-25, all phases complete)
 
 WGCNA 1.74 exports **274 functions**. `test/api.tsv` lists each with its state, and
 `test/structure.jl` fails when a state stops matching the package, so these counts
@@ -48,11 +48,11 @@ come from a check. Update the manifest in the same change that ports a function.
 
 | State | Count | Meaning |
 |---|---|---|
-| ported | 272 | defined and exported; argument gaps are listed below |
+| ported | 274 | defined and exported; argument gaps are listed below |
 | throws | 0 | defined but not implemented |
-| todo | 2 | `mutualInfoAdjacency`, `AFcorMI` |
+| todo | 0 | not started |
 
-The suite has 19,309 checks in three groups (see "Verification commands").
+The suite has 19,536 checks in three groups (see "Verification commands").
 
 | Milestone | Scope | Status |
 |---|---|---|
@@ -70,8 +70,9 @@ The suite has 19,309 checks in three groups (see "Verification commands").
 | Phase 3 | blockwise modules, projective k-means, blockwise data | done, gated against R |
 | Phase 4 | consensus overlaps, consensus and hierarchical modules, kME, representatives | done, gated against R |
 | Phase 5 | module preservation, co-clustering, accuracy, preservation of eigengene networks | done, gated against R |
-| Phase 6 | trait screening, meta-analysis, network concepts, regression adjacencies, admixture, categorical data, gene lists | done, gated against R; `mutualInfoAdjacency` and `AFcorMI` left |
+| Phase 6 | trait screening, meta-analysis, network concepts, regression adjacencies, admixture, categorical data, gene lists | done, gated against R |
 | Phase 7 | plotting | done, drawings gated against R's PDFs; Makie renders them |
+| Phase 8 | mutual information | done, gated against R |
 
 ### What Phase 0 repaired
 
@@ -470,8 +471,7 @@ Its `corOptions` is a NamedTuple, as elsewhere. What later phases need:
 
 29 functions, in `src/screening.jl`, `src/coxph.jl`, `src/networkconcepts.jl`,
 `src/regressionadjacency.jl`, `src/admixture.jl`, `src/categorical.jl` and `src/genesets.jl`.
-`mutualInfoAdjacency` and `AFcorMI` are left: they need R packages (open question 2). What later
-phases need:
+`mutualInfoAdjacency` and `AFcorMI` followed in Phase 8. What later phases need:
 
 - **Cox regression** (`_coxfit`, Efron ties) and concordance are written here, following `survival`
   and `Hmisc`; there is no new dependency.
@@ -502,6 +502,15 @@ phases need:
 - A fix outside plotting: `R_pretty` counted one interval too many for odd counts, and `rgcolors_func` rounded halves
   to even.
 
+### Phase 8 — mutual information (done 2026-12-25)
+
+`mutualInfoAdjacency` and `AFcorMI`, in `src/mutualinfo.jl`. The entropies of packages `infotheo` and `entropy` are written here.
+
+- **R packages.** `infotheo` 1.2.0.1, `minet` 3.60.0 and `entropy` 1.3.2 are in `../R_library`, next to the repository, so that
+  the R library of the user stays as it is. `generate_mutualinfo.R` looks there, or in `WGCNA_R_LIBRARY`.
+- **Missing values** are left out, unlike in R (upstream bug 148).
+- **Harness.** `matches` used to accept any number where R has an infinite value. It no longer does.
+
 ### Open questions for the user
 
 The default is what happens without an answer.
@@ -509,9 +518,6 @@ The default is what happens without an answer.
 1. How to carry gene and sample names. Default, followed in Phase 0: optional
    keyword arguments on plain matrices (`geneNames`, `nodeNames`, `rowNames`), and
    names stored in `DataSet`.
-2. May R packages `infotheo`, `minet` and `entropy` be installed for the
-   mutual-information oracle? Default: leave `mutualInfoAdjacency` and
-   `AFcorMI` until last.
 
 ### Loose ends
 

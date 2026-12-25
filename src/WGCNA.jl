@@ -90,6 +90,7 @@ export coxRegressionResiduals, standardScreeningCensoredTime, standardScreeningN
        corPredictionSuccess, relativeCorPredictionSuccess
 export networkScreening, networkScreeningGS, automaticNetworkScreening, automaticNetworkScreeningGS
 export conformityDecomposition, networkConcepts, fundamentalNetworkConcepts, conformityBasedNetworkConcepts
+export mutualInfoAdjacency, AFcorMI
 export adjacency_polyReg, adjacency_splineReg, populationMeansInAdmixture, proportionsInAdmixture
 export Factor, binarizeCategoricalVariable, binarizeCategoricalColumns, binarizeCategoricalColumns_forRegression,
        binarizeCategoricalColumns_forPlots, binarizeCategoricalColumns_pairwise, convertNumericColumnsToNumeric,
@@ -111,7 +112,7 @@ import Statistics: mean, cov, median, var
 import Printf
 import Printf: @sprintf
 import Random: Xoshiro
-import SpecialFunctions: beta_inc, gamma_inc, erfc, logerfc, logfactorial
+import SpecialFunctions: digamma, beta_inc, gamma_inc, erfc, logerfc, logfactorial
 
 include("rng.jl")
 include("rrandom.jl")
@@ -174,6 +175,7 @@ include("coxph.jl")
 include("screening.jl")
 include("networkconcepts.jl")
 include("regressionadjacency.jl")
+include("mutualinfo.jl")
 include("admixture.jl")
 include("genesets.jl")
 include("plots.jl")

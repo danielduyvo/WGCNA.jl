@@ -613,6 +613,20 @@ Three remain. The reference level of a covariate cannot change residuals. An ext
 halving changes results only below the tolerance. Filtering useless genes before finding modules
 repeats what `blockwiseModules` does, except where such genes would affect which samples it drops.
 
+### Phase 8 (2026-12-25, Apple M1): mutual information
+
+Estimates were written before any measurement. R counts each pair in a `std::map` and scans all p column flags for every
+sample, so it costs O(p^3 n); Julia counts in arrays, O(p^2 n). Scripts: `test/benchmark/bench_mutualinfo.R` and `.jl`.
+
+| Operation | Size | Work | Julia estimate, 1 thread | Julia (s) | R estimate | R (s) |
+|---|---|---|---|---|---|---|
+| `mutualInfoAdjacency` | 100 x 200 | 2x10^4 pairs, ~0.4 us each | 0.010 | 0.015 | 0.5 | 0.53 |
+| `mutualInfoAdjacency` | 100 x 1,000 | 5x10^5 pairs | 0.2 | 0.35 | 50 | 32.7 |
+
+Mutation check: 46 single faults in `mutualinfo.jl`. Two concerned redundant code, since removed, and one a step at bin edges,
+for which a case was added. The fourth survivor exposed a gap in the harness: any number passed where R has an infinite value.
+With that closed, only Z scores of `modulePreservation` differed, where R divides by 0 and Julia by about 1e-16.
+
 ## Scaling notes for later milestones (estimates, not yet measured)
 
 | Operation | Complexity | Note |

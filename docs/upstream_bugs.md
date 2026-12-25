@@ -202,8 +202,13 @@ what was meant, and Julia does what the code was for.
 | 145 | `plotMEpairs` | fails if a value is missing | works |
 | 146 | `kMEcomparisonScatterplot` | returns 0 on wrong input, and always writes a file | throws; writes if `fileName` is given |
 | 147 | `labelPoints` | the vertical reach of label i uses the height of the other label, which matters for labels of several lines | same |
+| 148 | `mutualInfoAdjacency` | `infotheo::discretize` adds 1 to the integer code of a missing value, so missing values form a bin of their own and genes missing in the same samples look related; with `discretizeColumns=FALSE` they are left out | left out in both cases |
+| 149 | `mutualInfoAdjacency` | bins start at 2^31 at most and end at -2^31 at least, so columns beyond that get wrong bins; `NaN` or infinite values never return | right bins; `NaN` is missing, infinite throws |
+| 150 | `mutualInfoAdjacency` | `"shrink"` overflows integers above 46,340 samples; the information of a constant column is `NaN` | works; `NaN` too |
+| 151 | `mutualInfoAdjacency` | `"SG"` divides integers (`1/freq.size()`), so the prior weight behind the information is 0, unlike that of the entropies | same |
+| 152 | `mutualInfoAdjacency` | with `discretizeColumns=FALSE`, fractions in rows with a missing value pass the check and are cut to whole numbers | throws |
 
-15 to 17 belong to Bioconductor `impute`, not WGCNA. 16 affects real data: any input over
+15 to 17 belong to Bioconductor `impute`, and 148 to 152 to `infotheo`, not WGCNA. 16 affects real data: any input over
 `maxp` (1500) rows can come back with zeros in place of missing values.
 
 ## Julia port handling

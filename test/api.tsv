@@ -1,6 +1,6 @@
 # Every function WGCNA 1.74 exports: R name, Julia name, state (ported | throws | todo).
 # test/structure.jl fails when a state no longer matches the package.
-AFcorMI	AFcorMI	todo
+AFcorMI	AFcorMI	ported
 BD.actualFileNames	BD_actualFileNames	ported
 BD.blockLengths	BD_blockLengths	ported
 BD.checkAndDeleteFiles	BD_checkAndDeleteFiles	ported
@@ -162,7 +162,7 @@ multiIntersect	multiIntersect	ported
 multiSetMEs	multiSetMEs	ported
 multiSub	multiSub	ported
 multiUnion	multiUnion	ported
-mutualInfoAdjacency	mutualInfoAdjacency	todo
+mutualInfoAdjacency	mutualInfoAdjacency	ported
 nPresent	nPresent	ported
 nSets	nSets	ported
 nearestCentroidPredictor	nearestCentroidPredictor	ported

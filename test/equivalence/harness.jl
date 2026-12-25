@@ -123,7 +123,7 @@ function matches(got, ref::AbstractArray; rtol::Real=1e-9, atol::Real=1e-11)
     end
     eltype(r) <: AbstractString && return _report(g, r, findall(string.(g) .!= r))
     g = Float64.(g)
-    bad(a, b) = isnan(a) != isnan(b) || (!isnan(a) && a != b && !(abs(a - b) <= max(atol, rtol * abs(b))))
+    bad(a, b) = isnan(a) != isnan(b) || (!isnan(a) && a != b && !(isfinite(b) && abs(a - b) <= max(atol, rtol * abs(b))))
     _report(g, r, findall(bad.(g, r)))
 end
 function _report(g, r, bad)

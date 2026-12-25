@@ -61,7 +61,9 @@ function check(k, r; rtol=1e-6, stat=1e-8, noise=nothing)
             @test ps.moduleSizes == vec(R["$key/size"])
             same("$key reg", ps.regStats[:, :, 1], R["$key/reg"]; rtol=stat, atol=stat)
         end
-        same(key, values_, refv; rtol=rtol, atol=rtol)
+        # If all permutations agree, their spread is 0 or rounding noise, and Z infinite or huge.
+        huge(x) = abs(x) > 1e13 ? copysign(Inf, x) : x
+        same(key, huge.(values_), huge.(refv); rtol=rtol, atol=rtol)
         @test haskey(R, "$key/counts") == (r.accuracy.observedCounts[i][t] !== nothing)
         haskey(R, "$key/counts") || continue
         @test r.accuracy.observedCounts[i][t] == R["$key/counts"]

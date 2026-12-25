@@ -152,13 +152,13 @@ function _consensusMEDissimilarity(MEs; useSets=nothing,
         return Matrix{Float64}(undef, 0, 0)
     end
 
-    f = _cor_function(corFnc)
+    f = _pairwise(_cor_function(corFnc))
     nUseSets = length(useSets)
     MEDiss = Array{Float64}(undef, nUseMEs, nUseMEs, nUseSets)
     for (sk, set) in enumerate(useSets)
         ME = mevec[set]
         sub = ME.eigengenes[:, useMEs_idx]
-        C = f(sub; corOptions...)
+        C = f(sub; _cor_options(corOptions)...)
         D = useAbs ? (1 .- abs.(C)) : (1 .- C)
         MEDiss[:, :, sk] = D
     end

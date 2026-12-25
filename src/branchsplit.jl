@@ -76,6 +76,10 @@ function _get_netopt(no, key, default=nothing)
     end
 end
 
+# "cor", "bicor" and the functions of that name take matrices; any other function gets the two eigengenes as vectors.
+_branch_cor(corFnc, corOptions, x, y) = corFnc isa AbstractString || corFnc === cor || corFnc === bicor ?
+    _assoc_function(corFnc, corOptions)(_colmat(x), _colmat(y))[1] : corFnc(x, y; _cor_options(corOptions)...)
+
 """
     branchEigengeneDissim(expr, branch1, branch2; ...)
 
@@ -83,19 +87,14 @@ R's `branchEigengeneDissim` for a single expression matrix (samples x genes).
 `branch1`/`branch2` are gene-index vectors.
 """
 function branchEigengeneDissim(expr::AbstractMatrix{<:Real}, branch1, branch2;
-                               corFnc::Function=_scalar_cor,
+                               corFnc="cor",
                                corOptions::Union{AbstractDict,NamedTuple}=Dict("use"=>"pairwise.complete.obs"),
                                signed::Bool=true,
                                consensusQuantile::Real=0.0,
                                reproduceQuantileError::Bool=false)
     pc1 = alignedFirstPC(expr[:, Int.(branch1)])
     pc2 = alignedFirstPC(expr[:, Int.(branch2)])
-    use = _get_netopt(corOptions, "use", "pairwise.complete.obs")
-    cor0 = corFnc(pc1, pc2; use=use)
-    # allow corFnc to be a function accepting (x,y; use=)
-    if !isfinite(cor0)
-        cor0 = _scalar_cor(pc1, pc2; use=String(use))
-    end
+    cor0 = _branch_cor(corFnc, corOptions, pc1, pc2)
     if signed
         return 1.0 - cor0
     else
@@ -105,7 +104,7 @@ end
 
 # Multi-set variant (quantile across sets)
 function branchEigengeneDissim(exprs::AbstractVector, branch1, branch2;
-                               corFnc::Function=_scalar_cor,
+                               corFnc="cor",
                                corOptions::Union{AbstractDict,NamedTuple}=Dict("use"=>"pairwise.complete.obs"),
                                signed::Bool=true,
                                consensusQuantile::Real=0.0,
@@ -129,7 +128,7 @@ R's `branchEigengeneSimilarity`.
 """
 function branchEigengeneSimilarity(expr::AbstractMatrix{<:Real}, branch1, branch2;
                                    networkOptions=nothing,
-                                   corFnc::Function=_scalar_cor,
+                                   corFnc="cor",
                                    corOptions::Union{AbstractDict,NamedTuple}=Dict("use"=>"pairwise.complete.obs"),
                                    networkType::AbstractString="unsigned",
                                    returnDissim::Bool=true)
@@ -155,11 +154,7 @@ function branchEigengeneSimilarity(expr::AbstractMatrix{<:Real}, branch1, branch
     end
     pc1 = alignedFirstPC(X[:, b1])
     pc2 = alignedFirstPC(X[:, b2])
-    use = _get_netopt(corOptions, "use", "pairwise.complete.obs")
-    cor0 = corFnc(pc1, pc2; use=use)
-    if !isfinite(cor0)
-        cor0 = _scalar_cor(pc1, pc2; use=String(use))
-    end
+    cor0 = _branch_cor(corFnc, corOptions, pc1, pc2)
     if occursin("signed", networkType)
         cor0 = abs(cor0)
     end

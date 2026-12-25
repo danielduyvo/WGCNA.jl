@@ -107,7 +107,7 @@ function nearestCentroidPredictor(x::AbstractMatrix{<:Real}, y::AbstractVector; 
             else
                 any(isnan, sub) && throw(ArgumentError("centroidMethod=\"eigensample\" requires complete data."))
                 v = svd(sub).V[:, 1]
-                sum(_nn(cor(permutedims(sub), _colmat(v)))) < 0 && (v = -v)
+                sum(_nn(_cor(permutedims(sub), _colmat(v)))) < 0 && (v = -v)
                 profiles[:, l] = v
             end
         end

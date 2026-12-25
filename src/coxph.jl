@@ -302,7 +302,7 @@ function standardScreeningCensoredTime(time::AbstractVector, event::AbstractVect
     t, s = _surv(time, event)
     q(v) = something(_qvalue_narm(v), fill(NaN, p))
     ID = geneNames === nothing ? ["X$i" for i in 1:p] : collect(geneNames)
-    corDeviance = vec(cor(_colmat(_cox_residuals(t, s, zeros(m, 0))[2]), X))
+    corDeviance = vec(_cor(_colmat(_cox_residuals(t, s, zeros(m, 0))[2]), X))
     pvalueDeviance = corPvalueFisher(corDeviance, count(!isnan, t))
     fastCalculation && return (ID=ID, pvalueDeviance=pvalueDeviance, qvalueDeviance=q(pvalueDeviance), corDeviance=corDeviance)
 

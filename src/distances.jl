@@ -46,7 +46,7 @@ columns are objects), returning a symmetric matrix with a zero diagonal.
   positions that are not 0-0; any nonzero counts as set
 - `"maximum"`    -> `max(abs(x - y))`
 - `"canberra"`   -> `sum(abs(x - y) / (abs(x) + abs(y)))`, accumulated only
-  over positions that differ, so a 0-0 position contributes 0 (canonical R)
+  over positions that are not 0-0, which count as missing
 - `"minkowski"`  -> `(sum(abs(x - y)^p))^(1/p)` for the given `p`, which must
   be positive
 
@@ -55,8 +55,8 @@ resolve, while an ambiguous prefix such as `"m"` is an error. R also tolerates
 the `"euclidian"` typo, so that spelling and its unique prefixes select
 `"euclidean"`.
 
-Missing values are not imputed: any observation that is `NaN` in either column
-propagates a `NaN` dissimilarity, matching R's `dist`.
+Observations that are `NaN` in either column are left out, and as in R's `dist` a sum over
+the rest is scaled up in proportion. Without any complete observation the result is `NaN`.
 
 Complexity: O(n p^2) time and O(p^2) space for p columns and n rows.
 """
@@ -65,7 +65,7 @@ function dist(X::AbstractMatrix{<:Real};
               p::Real=2)
     m = _normalize_metric(metric)
     pf = Float64(p)
-    (m == "minkowski" && !(pf > 0)) &&
+    (m == "minkowski" && !(0 < pf < Inf)) &&
         throw(ArgumentError("distance(): invalid p"))
     np = size(X, 2)
     d = Matrix{Float64}(undef, np, np)
@@ -80,66 +80,30 @@ function dist(X::AbstractMatrix{<:Real};
     d
 end
 
-@inline function _pairwise_metric(X::AbstractMatrix{<:Real}, i::Int, j::Int,
-                                  m::AbstractString, p::Float64)
-    s = 0.0
-    if m == "euclidean"
-        @inbounds for k in axes(X, 1)
-            a = X[k, i]
-            b = X[k, j]
-            (isnan(a) || isnan(b)) && return NaN
-            t = a - b
-            s += t * t
-        end
-        return sqrt(s)
-    elseif m == "manhattan"
-        @inbounds for k in axes(X, 1)
-            a = X[k, i]
-            b = X[k, j]
-            (isnan(a) || isnan(b)) && return NaN
-            s += abs(a - b)
-        end
-        return s
-    elseif m == "binary"
-        # R's binary distance: the share of positions holding a disagreement,
-        # counting only positions that are not 0-0. Any nonzero counts as set.
-        ndisagree = 0
-        ncounted = 0
-        @inbounds for k in axes(X, 1)
-            a = X[k, i]
-            b = X[k, j]
-            (isnan(a) || isnan(b)) && return NaN
-            (a != 0 || b != 0) && (ncounted += 1)
-            ((a != 0) != (b != 0)) && (ndisagree += 1)
-        end
-        return ndisagree / ncounted
-    elseif m == "maximum"
-        @inbounds for k in axes(X, 1)
-            a = X[k, i]
-            b = X[k, j]
-            (isnan(a) || isnan(b)) && return NaN
-            s = max(s, abs(a - b))
-        end
-        return s
-    elseif m == "canberra"
-        @inbounds for k in axes(X, 1)
-            a = X[k, i]
-            b = X[k, j]
-            (isnan(a) || isnan(b)) && return NaN
-            # Canonical R only accumulates terms whose difference is nonzero,
-            # so a 0-0 position contributes 0 rather than a 0/0.
-            d = abs(a - b)
-            d == 0 && continue
-            s += d / (abs(a) + abs(b))
-        end
-        return s
-    else # minkowski
-        @inbounds for k in axes(X, 1)
-            a = X[k, i]
-            b = X[k, j]
-            (isnan(a) || isnan(b)) && return NaN
-            s += abs(a - b)^p
-        end
-        return s^(1 / p)
+function _pairwise_metric(X::AbstractMatrix{<:Real}, i::Int, j::Int, m::AbstractString, p::Float64)
+    m == "euclidean" && return sqrt(_sum_present((a, b) -> abs2(a - b), X, i, j))
+    m == "manhattan" && return _sum_present((a, b) -> abs(a - b), X, i, j)
+    m == "minkowski" && return _sum_present((a, b) -> abs(a - b)^p, X, i, j)^(1 / p)
+    m == "canberra" && return _sum_present((a, b) -> abs(a - b) / (abs(a) + abs(b)), X, i, j)      # 0-0 gives NaN
+    # binary: share of the positions with a nonzero value where only one is nonzero
+    largest, n, set, differ = 0.0, 0, 0, 0
+    @inbounds for k in axes(X, 1)
+        a, b = X[k, i], X[k, j]
+        (isnan(a) || isnan(b)) && continue
+        n += 1
+        largest = max(largest, abs(a - b))
+        set += (a != 0) | (b != 0)
+        differ += (a != 0) != (b != 0)
     end
+    n == 0 ? NaN : m == "maximum" ? largest : set == 0 ? 0.0 : differ / set
+end
+
+# Sum of f(a, b) over the rows of columns i and j where it is defined, scaled up to all rows.
+@inline function _sum_present(f, X, i, j)
+    s, n = 0.0, 0
+    @inbounds for k in axes(X, 1)
+        v = f(X[k, i], X[k, j])
+        isnan(v) || (s += v; n += 1)
+    end
+    n == 0 ? NaN : n == size(X, 1) ? s : s / (n / size(X, 1))
 end

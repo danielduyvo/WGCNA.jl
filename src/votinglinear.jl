@@ -14,7 +14,7 @@ function _quick_voting(x, xtest; nPredictorGenes::Int=20, power::Real=3)
     mu = _colmap(_mean_narm, x)
     sdv = sqrt.(_colmap(c -> _mean_narm(c .^ 2), x) .- mu .^ 2)
     Z, Zt = (x .- mu') ./ sdv', (xtest .- mu') ./ sdv'
-    sig = bicor(Z, Z)
+    sig = _bicor(Z, Z)
     pred = Matrix{Float64}(undef, size(xtest, 1), p)
     for g in 1:p
         use = sortperm(sig[:, g]; by=v -> isnan(v) ? Inf : -v)[2:(k + 1)]

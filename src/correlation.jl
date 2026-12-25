@@ -297,12 +297,14 @@ function _finalize_cross!(R::Matrix{Float64}, invalidX, invalidY)
 end
 
 function _check_use(use, quick, hasNA)
-    use in ("all.obs", "pairwise.complete.obs") ||
-        throw(ArgumentError("Unrecognized use=\"$use\"; expected \"all.obs\" or \"pairwise.complete.obs\"."))
-    use == "all.obs" && hasNA &&
+    if _all_obs(use) && hasNA
         throw(ArgumentError("Missing values present in input. Consider use = \"pairwise.complete.obs\"."))
+    end
     quick < 0 && throw(ArgumentError("quick must be non-negative."))
 end
+# As in R, `use` may be shortened, down to "a" or "p".
+_all_obs(use) = !isempty(use) && startswith("all.obs", use) ? true : !isempty(use) && startswith("pairwise.complete.obs", use) ? false :
+    throw(ArgumentError("Unrecognized use=\"$use\"; expected \"all.obs\" or \"pairwise.complete.obs\"."))
 
 # ----------------------------------------------------------------------------
 # cor: Pearson correlation matrix
@@ -353,13 +355,13 @@ function _cor_slow!(R, X, Y, WX, WY, PX, PY, cosineX::Bool, cosineY::Bool, quick
 end
 
 """
-    cor(X; use="pairwise.complete.obs", weights_x=nothing, quick=0, cosine=false, nThreads=0)
+    cor(X; use="all.obs", weights_x=nothing, quick=0, cosine=false, nThreads=0)
     cor(X, Y; use=..., weights_x=nothing, weights_y=nothing, quick=0,
         cosine=false, cosineX=cosine, cosineY=cosine, nThreads=0)
 
 Pearson correlation of the columns of `X` (with those of `Y`), matching WGCNA's `cor`.
-`use = "all.obs"` errors if there are missing values, as the R wrapper does;
-`"pairwise.complete.obs"` computes each pair on its common observations.
+`use = "all.obs"`, the default as in R, errors if there are missing values;
+`"pairwise.complete.obs"`, or `"p"` for short, computes each pair on its common observations.
 
 `weights_x`, `weights_y` hold one non-negative weight per sample, or one per entry; a
 non-finite weight drops the observation. When only one is given the other side has unit
@@ -369,9 +371,10 @@ may have before its pairs are recomputed. `nThreads = 0` means [`WGCNAnThreads`]
 Fully observed pairs come from one matrix product; the rest are recomputed singly,
 O(p^2 n) either way but far slower per pair.
 """
-function cor(X::AbstractMatrix{Float64};
-             use::AbstractString="pairwise.complete.obs",
+function cor(X::AbstractMatrix{<:Real};
+             use::AbstractString="all.obs",
              weights_x=nothing, quick::Real=0, cosine::Bool=false, nThreads::Integer=0)
+    X = _float(X)
     isempty(X) && throw(ArgumentError("'X' has a zero dimension."))
     _check_use(use, quick, any(isnan, X))
     W = _cor_weights(weights_x, X, "weights_x")
@@ -383,10 +386,12 @@ function cor(X::AbstractMatrix{Float64};
     _finalize!(R, P.invalid)
 end
 
-function cor(X::AbstractMatrix{Float64}, Y::AbstractMatrix{Float64};
-             use::AbstractString="pairwise.complete.obs",
+function cor(X::AbstractMatrix{<:Real}, Y::AbstractMatrix{<:Real};
+             use::AbstractString="all.obs",
              weights_x=nothing, weights_y=nothing, quick::Real=0,
              cosine::Bool=false, cosineX::Bool=cosine, cosineY::Bool=cosine, nThreads::Integer=0)
+    X = _float(X)
+    Y = _float(Y)
     (isempty(X) || isempty(Y)) && throw(ArgumentError("an input has a zero dimension."))
     size(X, 1) == size(Y, 1) || throw(ArgumentError("X and Y must have the same number of rows."))
     _check_use(use, quick, any(isnan, X) || any(isnan, Y))
@@ -408,8 +413,8 @@ end
 Older names for [`cor`](@ref), kept for scripts. In WGCNA 1.74 `corFast` always errors,
 because it passes `quick` in the position of `weights.x`; here it works.
 """
-cor1(X::AbstractMatrix{Float64}; use::AbstractString="all.obs") = cor(X; use=use)
-corFast(X::AbstractMatrix{Float64}, Y::Union{Nothing,AbstractMatrix{Float64}}=nothing;
+cor1(X::AbstractMatrix{<:Real}; use::AbstractString="all.obs") = cor(X; use=use)
+corFast(X::AbstractMatrix{<:Real}, Y::Union{Nothing,AbstractMatrix{<:Real}}=nothing;
         use::AbstractString="all.obs", quick::Real=0, nThreads::Integer=0) =
     Y === nothing ? cor(X; use=use, quick=quick, nThreads=nThreads) :
                     cor(X, Y; use=use, quick=quick, nThreads=nThreads)
@@ -419,7 +424,7 @@ corFast(X::AbstractMatrix{Float64}, Y::Union{Nothing,AbstractMatrix{Float64}}=no
 # ----------------------------------------------------------------------------
 
 """
-    bicor(X; use="pairwise.complete.obs", maxPOutliers=1, pearsonFallback="individual",
+    bicor(X; use="all.obs", maxPOutliers=1, pearsonFallback="individual",
           quick=0, robustX=true, cosine=false, nThreads=0)
     bicor(X, Y; ..., robustX=true, robustY=true, cosineX=cosine, cosineY=cosine)
 
@@ -431,10 +436,11 @@ per-column pattern are standardized again, one pair at a time, on `nThreads` thr
 
 As in R, `bicor(X; robustX=false)` is plain `cor(X)`: `quick` and `cosine` are ignored.
 """
-function bicor(X::AbstractMatrix{Float64};
-               use::AbstractString="pairwise.complete.obs", maxPOutliers::Real=1,
+function bicor(X::AbstractMatrix{<:Real};
+               use::AbstractString="all.obs", maxPOutliers::Real=1,
                pearsonFallback::AbstractString="individual", quick::Real=0,
                robustX::Bool=true, cosine::Bool=false, nThreads::Integer=0)
+    X = _float(X)
     isempty(X) && throw(ArgumentError("'X' has a zero dimension."))
     fallback = _bicor_args(use, maxPOutliers, pearsonFallback, quick, any(isnan, X))
     robustX || return cor(X; use=use, nThreads=nThreads)
@@ -447,11 +453,13 @@ function bicor(X::AbstractMatrix{Float64};
     _finalize!(R, P.invalid)
 end
 
-function bicor(X::AbstractMatrix{Float64}, Y::AbstractMatrix{Float64};
-               use::AbstractString="pairwise.complete.obs", maxPOutliers::Real=1,
+function bicor(X::AbstractMatrix{<:Real}, Y::AbstractMatrix{<:Real};
+               use::AbstractString="all.obs", maxPOutliers::Real=1,
                pearsonFallback::AbstractString="individual", quick::Real=0,
                robustX::Bool=true, robustY::Bool=true, cosine::Bool=false,
                cosineX::Bool=cosine, cosineY::Bool=cosine, nThreads::Integer=0)
+    X = _float(X)
+    Y = _float(Y)
     (isempty(X) || isempty(Y)) && throw(ArgumentError("an input has a zero dimension."))
     size(Y, 1) == size(X, 1) || throw(ArgumentError("X and Y must have the same number of rows."))
     fallback = _bicor_args(use, maxPOutliers, pearsonFallback, quick, any(isnan, X) || any(isnan, Y))

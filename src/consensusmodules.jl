@@ -5,7 +5,7 @@
 function _several_sets(Xs, nSamples, o; corType, mergeOptions)
     unsigned = o.networkType == "unsigned"
     function kme(s, cols, E)
-        C = corType == "pearson" ? cor(Xs[s][:, cols], E) : bicor(Xs[s][:, cols], E)
+        C = corType == "pearson" ? _cor(Xs[s][:, cols], E) : _bicor(Xs[s][:, cols], E)
         unsigned ? map!(abs, C, C) : C
     end
     k = length(Xs)
@@ -39,7 +39,7 @@ end
 
 # Split criterion from the branches' eigengenes in every set.
 function _consensus_eigen_criterion(corFnc, signed, q)
-    f = _cor_function(corFnc)
+    f = _pairwise(_cor_function(corFnc))
     (xs, _, b1, b2) -> quantile_type7([begin
         c = f(_colmat(alignedFirstPC(x[:, b1])), _colmat(alignedFirstPC(x[:, b2])))[1]
         1 - (signed ? c : abs(c))
@@ -335,7 +335,7 @@ eigengenes. Uses the sets named in the tree, in that order; `MEs`, `multiExpr_im
 eigengenes returned follow it. If no gene is in a module, `allOK` is `false`.
 """
 function hierarchicalMergeCloseModules(multiExpr::MultiData, labels::AbstractVector; networkOptions, consensusTree::ConsensusTree,
-        multiExpr_imputed=nothing, MEs=nothing, unassdColor=eltype(labels) <: Number ? 0 : "grey", impute::Bool=true,
+        multiExpr_imputed=nothing, MEs=nothing, unassdColor=_numeric_labels(labels) ? 0 : "grey", impute::Bool=true,
         calibrateMESimilarities::Bool=false, cutHeight::Real=0.2, iterate::Bool=true, relabel::Bool=false, colorSeq=nothing,
         getNewMEs::Bool=true, getNewUnassdME::Bool=true, verbose::Integer=1, indent::Integer=0)
     names = consensusTreeInputs(consensusTree)
@@ -383,7 +383,7 @@ therefore dropped. R confuses modules if labels are colors and some genes are gr
 """
 function pruneConsensusModules(multiExpr::MultiData, labels::AbstractVector; networkOptions, consensusTree::ConsensusTree,
         minModuleSize::Real, multiWeights=nothing, multiExpr_imputed=nothing, MEs=nothing,
-        unassignedLabel=eltype(labels) <: Number ? 0 : "grey", minCoreKMESize::Real=minModuleSize / 3, minCoreKME::Real=0.5,
+        unassignedLabel=_numeric_labels(labels) ? 0 : "grey", minCoreKMESize::Real=minModuleSize / 3, minCoreKME::Real=0.5,
         minKMEtoStay::Real=0.2, impute::Bool=true, verbose::Integer=1, indent::Integer=0)
     names = consensusTreeInputs(consensusTree)
     X = _pick_sets(multiExpr, names)
@@ -424,7 +424,7 @@ the pruned labels and merging results.
 """
 function pruneAndMergeConsensusModules(multiExpr::MultiData, labels::AbstractVector; networkOptions, consensusTree::ConsensusTree,
         minModuleSize::Real, multiWeights=nothing, multiExpr_imputed=nothing,
-        unassignedLabel=eltype(labels) <: Number ? 0 : "grey", minCoreKMESize::Real=minModuleSize / 3, minCoreKME::Real=0.5,
+        unassignedLabel=_numeric_labels(labels) ? 0 : "grey", minCoreKMESize::Real=minModuleSize / 3, minCoreKME::Real=0.5,
         minKMEtoStay::Real=0.2, impute::Bool=true, calibrateMergingSimilarities::Bool=false, mergeCutHeight::Real=0.15,
         iterate::Bool=true, getDetails::Bool=true, verbose::Integer=1, indent::Integer=0)
     now = collect(labels)

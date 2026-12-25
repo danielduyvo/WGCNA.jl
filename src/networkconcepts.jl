@@ -161,14 +161,14 @@ function networkConcepts(datExpr::AbstractMatrix{<:Real}; power::Real=1, trait=n
         "Unrecognized networkType \"$networkType\"; use \"unsigned\", \"signed\" or \"signed hybrid\"."))
     X = Matrix{Float64}(datExpr)
     n = size(X, 2)
-    C = cor(X)
+    C = _cor(X)
     A = networkType == "unsigned" ? abs.(C) .^ power : networkType == "signed" ? ((C .+ 1) ./ 2) .^ power : max.(C, 0.0) .^ power
     A = _concept_adjacency(A)
     f, c = _fundamental(A), _conformity(A)
     exact, approximate = _conformity_concepts(c)
     me = moduleEigengenes(X, ones(Int, n))
     E = me.eigengenes[:, 1:1]
-    e = abs.(vec(cor(X, E))) .^ power
+    e = abs.(vec(_cor(X, E))) .^ power
     kE = sum(e) .* e
     byEigengene = merge((Connectivity=kE, ClusterCoef=[(sum(abs2, e) / sum(e))^2]), _global_concepts(kE))
     average(v) = sum(v) / length(v)
@@ -180,8 +180,8 @@ function networkConcepts(datExpr::AbstractMatrix{<:Real}; power::Real=1, trait=n
            ClusterCoef=f.ClusterCoef, Connectivity=f.Connectivity, MAR=f.MAR, ConformityE=e)
     trait === nothing && return out
     y = _colmat(_numbers(trait))
-    es = abs(cor(y, E)[1])^power
-    GS = abs.(vec(cor(X, y))) .^ power
+    es = abs(_cor(y, E)[1])^power
+    GS = abs.(vec(_cor(X, y))) .^ power
     GSE = e .* es
     hub(g, k) = (K = k ./ maximum(k); sum(g .* K) / sum(abs2, K))
     merge(out, (GS=GS, GSE=GSE, Significance=[average(GS) average(GSE); hub(GS, f.Connectivity) hub(GSE, kE); es NaN]))

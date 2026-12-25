@@ -52,7 +52,7 @@ come from a check. Update the manifest in the same change that ports a function.
 | throws | 0 | defined but not implemented |
 | todo | 0 | not started |
 
-The suite has 19,536 checks in three groups (see "Verification commands").
+The suite has 19,876 checks in three groups (see "Verification commands").
 
 | Milestone | Scope | Status |
 |---|---|---|
@@ -119,7 +119,8 @@ failing on unlabelled trees. R refuses those too. The real defect was on labelle
 
 ### Known gaps in ported functions
 
-- `cor`: only Pearson. R passes `method="spearman"`/`"kendall"` to `stats::cor`; Julia has no
+- `cor`: `use` takes `"all.obs"` and `"pairwise.complete.obs"`; R's `"complete.obs"`, `"everything"` and
+  `"na.or.complete"` throw. Only Pearson. R passes `method="spearman"`/`"kendall"` to `stats::cor`; Julia has no
   `method` argument.
 - `multiGSub` throws on patterns that match the empty string (other than `^` and `$`), and
   R's `perl`/`useBytes` options are not offered. `signifNumeric` takes `fnc="signif"` or a function.
@@ -127,6 +128,9 @@ failing on unlabelled trees. R refuses those too. The real defect was on labelle
 - `nearestCentroidPredictor`: no `returnFactor`, which always errors in R.
 - `empiricalBayesLM`: no `initialFitFunction`; covariates must be numeric.
 - `moduleMergeUsingKME` never merges when `threshNumber` is given, as in R; it warns.
+- `dist` with infinite values can differ from R.
+- `branchEigengeneDissim` takes gene positions, not a true/false mask.
+- Names of network, TOM and denominator types must be given in full; R accepts unique abbreviations. Others throw.
 - Strings sort by code point, not by R's locale, which can reorder modules or groups
   whose names mix case.
 
@@ -511,6 +515,28 @@ Its `corOptions` is a NamedTuple, as elsewhere. What later phases need:
 - **Missing values** are left out, unlike in R (upstream bug 148).
 - **Harness.** `matches` used to accept any number where R has an infinite value. It no longer does.
 
+### Review of the whole port (2026-12-25)
+
+Three independent reviewers (Gemini Hydrogen, DeepSeek V4.1 Flash, Opus 5.6) read a frozen copy. Mostly functions written
+before Phase 0 were at fault, whose few references had only default options. Fixed, and gated by `compare_connectivity.jl`:
+
+| Function | Was | Now |
+|---|---|---|
+| `pickSoftThreshold`, `softConnectivity`, `intramodularConnectivity_fromExpr` | `weights` and `corOptions` accepted and ignored; any `networkType` accepted by the first | used; checked. `corOptions` is a `NamedTuple` |
+| `corAndPvalue`, `bicorAndPvalue` | p = 2 for a correlation of -1 (two-sided); t infinite for two samples | as in R |
+| `cor`, `bicor` | `use` defaulted to pairwise-complete | `"all.obs"`, which refuses missing values, as in R; `"p"` is accepted for short. Functions that call them still use pairwise-complete data |
+| `dist`, `adjacency(type="distance")` | wrong with missing data; `canberra` and `binary` wrong at 0-0 positions | as in R |
+| `TOMsimilarity`, `adjacency_fromSimilarity` | input unchecked; `"distance"` missing in the latter | as in R |
+| `matchLabels` | failed on vectors and on colors; wrong labels if the reference has missing ones | works |
+| `moduleEigengenes`, `mergeCloseModules` | genes without a label formed a module, which could merge into a real one | left out |
+| `overlapTable` | 12 times slower than R | one pass over the genes |
+| `matrixToNetwork` | failed for `symmetrizeMethod` `"min"` and `"max"`; one `NaN` spread everywhere | works |
+| `moduleEigengenes(scale=false)` | a constant gene made `averageExpr` and `varExplained` `NaN` and could turn the eigengene | as in R |
+| `branchEigengeneDissim`, `branchEigengeneSimilarity` | only `use` was taken from `corOptions`; `cor` and `bicor` did not work as `corFnc` | all; work |
+| `signedKME` | accepted and ignored `outputColumnName` | argument removed: the result has no names |
+
+`test/structure.jl` now fails if a function accepts a keyword that its body never mentions. Matrices of any real type are accepted.
+
 ### Open questions for the user
 
 The default is what happens without an answer.
@@ -523,7 +549,6 @@ The default is what happens without an answer.
 
 - `centroid`/`median` tie-breaking needs a port of fastcluster's
   `generic_linkage`. WGCNA itself uses `average`, so nothing waits on it.
-- `hclust` checks `labels` length only after clustering; move it up front.
 - `git worktree list` shows `m7` as prunable (its directory is gone) and `m8` as
   still present. Both branches are kept; `m8` is merged.
 - `test/benchmark/data/` holds eight untracked generated files. Ignore or

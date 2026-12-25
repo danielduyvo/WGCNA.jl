@@ -96,7 +96,7 @@ function _r_logical_subset(v::AbstractVector, idx::AbstractVector{Bool})
     v[positions]
 end
 
-function moduleEigengenes(expr::AbstractMatrix{Float64}, colors;
+function moduleEigengenes(expr::AbstractMatrix{<:Real}, colors;
                           impute::Bool=true,
                           nPC::Int=1,
                           align::AbstractString="along average",
@@ -110,6 +110,7 @@ function moduleEigengenes(expr::AbstractMatrix{Float64}, colors;
                           verbose::Int=0,
                           indent::Int=0,
                           _cache=nothing)
+    expr = _float(expr)
     size(expr, 2) == length(colors) ||
         throw(ArgumentError("ncol(expr) and length(colors) must be equal (one color per gene)."))
     ndims(expr) == 2 || throw(ArgumentError("expr must be two-dimensional."))
@@ -119,15 +120,14 @@ function moduleEigengenes(expr::AbstractMatrix{Float64}, colors;
     nPC = max(nPC, 1)
 
     if grey === nothing
-        grey = eltype(colors) <: Number ? 0 : "grey"
+        grey = _numeric_labels(colors) ? 0 : "grey"
     end
 
     colorstr = _r_string.(colors)
     modlevels = _label_levels(colors)
     if excludeGrey
-        if any(colorstr .!= _r_string(grey))
-            modlevels = [m for m in modlevels if m != _r_string(grey)]
-        else
+        modlevels = [m for m in modlevels if m != _r_string(grey)]
+        if isempty(modlevels)
             throw(ArgumentError("Color levels are empty. Possible reason: the only color is grey and grey module is excluded from the calculation."))
         end
     end
@@ -196,8 +196,8 @@ function moduleEigengenes(expr::AbstractMatrix{Float64}, colors;
             if n > 1 && ncols >= 1
                 A = V[:, 1:kve]
                 B = working'
-                veMat = cor(A, Matrix(B))
-                ve = vec(mean(veMat .^ 2, dims=2))
+                veMat = _cor(A, Matrix(B))
+                ve = [_mean_narm(abs2.(r)) for r in eachrow(veMat)]
                 for r in 1:min(kve, nVarExplained)
                     varExplained[r, i] = r <= length(ve) ? ve[r] : NaN
                 end
@@ -214,7 +214,7 @@ function moduleEigengenes(expr::AbstractMatrix{Float64}, colors;
             svd_ok = true
 
             # average expression
-            ae = vec(mean(scaledExpr, dims=1))
+            ae = [_mean_narm(x) for x in eachcol(scaledExpr)]   # skips constant genes
             averageExpr[:, i] = ae
 
             # align

@@ -48,3 +48,41 @@ end
         @test ok
     end
 end
+
+# Keyword arguments that a function of the package accepts but whose name its body never mentions. One used
+# only in the default of a later argument counts as used.
+function ignored_keywords(ex, out=Tuple{Symbol,Symbol}[])
+    ex isa Expr || return out
+    names_in(x) = x isa Symbol ? [x] : x isa Expr ? reduce(vcat, map(names_in, x.args); init=Symbol[]) : Symbol[]
+    argname(a) = a isa Symbol ? a : argname(a.args[1])
+    if ex.head in (:function, :(=)) && length(ex.args) == 2
+        sig = ex.args[1]
+        while sig isa Expr && sig.head in (:where, :(::))
+            sig = sig.args[1]
+        end
+        if sig isa Expr && sig.head == :call && length(sig.args) > 1 && sig.args[2] isa Expr && sig.args[2].head == :parameters
+            kws = sig.args[2].args
+            for (i, kw) in enumerate(kws)
+                later = [k.args[2] for k in kws[(i + 1):end] if k isa Expr && k.head == :kw]
+                argname(kw) in names_in(Expr(:block, ex.args[2], later...)) || push!(out, (Symbol(sig.args[1]), argname(kw)))
+            end
+        end
+    end
+    foreach(a -> ignored_keywords(a, out), ex.args)
+    out
+end
+
+@testset "no silently ignored arguments" begin
+    @test ignored_keywords(:(f(x; a=1, b=a, c::Int=2) = x + b)) == [(:f, :c)]
+    # Without effect on the result, or ignored by R as well; each is documented.
+    allowed = Set([(:_col_median, :dims), (:_scalar_cor, :use), (:GOenrichmentAnalysis, :kwargs), (:binarizeCategoricalVariable, :checkNames), (:branchEigengeneDissim, :consensusQuantile),
+                   (:branchEigengeneDissim, :reproduceQuantileError), (:formatLabels, :capitalMultiplier),
+                   (:goodGenesMS, :minNSamples), (:labels2colors, :zeroIsGrey), (:networkScreeningGS, :blockSize),
+                   (:orderMEs, :orderBy), (:orderMEs, :useSets), (:softConnectivity_fromSimilarity, :blockSize)])
+    found = Set{Tuple{Symbol,Symbol}}()
+    for dir in ("src", "ext"), f in readdir(joinpath(@__DIR__, "..", dir); join=true)
+        endswith(f, ".jl") && union!(found, ignored_keywords(Meta.parseall(read(f, String))))
+    end
+    filter!(p -> !(p[2] in (:verbose, :indent)), found)
+    @test found == allowed
+end

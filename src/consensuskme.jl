@@ -114,7 +114,7 @@ function _set_kme(multiExpr, moduleLabels; multiEigengenes, useModules, corAndPv
     for (s, (E, _)) in enumerate(tables)
         X = multiExpr[s].data
         extra = W === nothing ? (;) : (weights_x=W[s],)
-        r = corAndPvalueFnc(X, E; corOptions..., extra..., alternative=signed ? "greater" : "two.sided")
+        r = corAndPvalueFnc(X, E; _cor_options(corOptions)..., extra..., alternative=signed ? "greater" : "two.sided")
         i = findfirst(f -> occursin(corComponent, string(f)), keys(r))
         i === nothing && throw(ArgumentError("'corAndPvalueFnc' did not return a component \"$corComponent\"."))
         hasproperty(r, :p) || hasproperty(r, :p_value) || throw(ArgumentError("'corAndPvalueFnc' did not return a p-value."))
@@ -174,7 +174,7 @@ function consensusKME(multiExpr::MultiData, moduleLabels::AbstractVector; multiE
         signed::Bool=true, useModules=nothing, metaAnalysisWeights=nothing, corAndPvalueFnc=corAndPvalue, corOptions=(;),
         corComponent::AbstractString="cor", getQvalues::Bool=false, useRankPvalue::Bool=true,
         rankPvalueOptions=(calculateQvalue=getQvalues, pValueMethod="scale"), setNames=nothing, excludeGrey::Bool=true,
-        greyLabel=eltype(moduleLabels) <: Number ? 0 : "grey")
+        greyLabel=_numeric_labels(moduleLabels) ? 0 : "grey")
     nSets_ = length(multiExpr)
     _check_meta_weights(metaAnalysisWeights, nSets_)
     0 <= consensusQuantile <= 1 || throw(ArgumentError("'consensusQuantile' must be between 0 and 1."))
@@ -242,7 +242,7 @@ function hierarchicalConsensusKME(multiExpr::MultiData, moduleLabels::AbstractVe
         multiWeights=nothing, multiEigengenes=nothing, signed::Bool=true, useModules=nothing, metaAnalysisWeights=nothing,
         corAndPvalueFnc=corAndPvalue, corOptions=(;), corComponent::AbstractString="cor", getFDR::Bool=false,
         useRankPvalue::Bool=true, rankPvalueOptions=(calculateQvalue=getFDR, pValueMethod="scale"), setNames=nothing,
-        excludeGrey::Bool=true, greyLabel=eltype(moduleLabels) <: Number ? 0 : "grey", reportWeightType=nothing,
+        excludeGrey::Bool=true, greyLabel=_numeric_labels(moduleLabels) ? 0 : "grey", reportWeightType=nothing,
         getOwnModuleZ::Bool=true, getBestModuleZ::Bool=true, getOwnConsensusKME::Bool=true, getBestConsensusKME::Bool=true,
         getAverageKME::Bool=false, getConsensusKME::Bool=true, getMetaColsFor1Set::Bool=false, getMetaP::Bool=false,
         getMetaFDR::Bool=getMetaP && getFDR, getSetKME::Bool=true, getSetZ::Bool=false, getSetP::Bool=false,

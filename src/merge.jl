@@ -99,7 +99,7 @@ function collapseRows(datET::AbstractMatrix{<:Real}, rowGroup::AbstractVector, r
             continue
         end
         if connectivityBasedCollapsing && length(idx) > 2
-            A = (0.5 .+ 0.5 .* cor(permutedims(sub))) .^ power
+            A = (0.5 .+ 0.5 .* _cor(permutedims(sub))) .^ power
             out[k, :] = sub[_which_max([sum(_nn(r); init=0.0) for r in eachrow(A)]), :]
         else
             out[k, :] = f(sub)
@@ -122,7 +122,7 @@ function _combine_similar(D, grp, thresh)
         while true
             idx = [i for i in eachindex(grp) if keep[i] && grp[i] == g]
             length(idx) < 2 && break
-            C = cor(permutedims(D[idx, :]))
+            C = _cor(permutedims(D[idx, :]))
             for i in eachindex(idx)
                 C[i, i] = -2
             end

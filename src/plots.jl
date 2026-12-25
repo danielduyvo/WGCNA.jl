@@ -474,7 +474,7 @@ function kMEcomparisonScatterplot(datExpr1::AbstractMatrix{<:Real}, datExpr2::Un
     colors = _r_string.(colorh)
     eigengenes(ME, X) = ME === nothing ? moduleEigengenes(X, colors; excludeGrey=noGrey) : ME
     (EA, names), (EB, _) = _me_table(eigengenes(MEsA, A)), _me_table(eigengenes(MEsB, B))
-    kA, kB = cor(A, Matrix{Float64}(EA)), cor(B, Matrix{Float64}(EB))
+    kA, kB = _cor(A, Matrix{Float64}(EA)), _cor(B, Matrix{Float64}(EB))
     modules = [_strip2(s) for s in names]
     p = _canvas(canvas)
     genes = plotAll ? r_sample(_as_rrng(rng), length(colors), min(maxPlot, length(colors))) : Int[]
@@ -1296,7 +1296,7 @@ A red (high) and green (low) image of a correlation matrix, or with `new` of the
 """
 function plotCor(x::AbstractMatrix{<:Real}; new::Bool=false, nrgcols::Integer=50, labels=false, labcols=1, title="", zlim=nothing, canvas=nothing)
     p = _canvas(canvas)
-    C = new ? cor(Matrix{Float64}(x)) : Matrix{Float64}(x)
+    C = new ? _cor(Matrix{Float64}(x)) : Matrix{Float64}(x)
     size(C, 1) == size(C, 2) || throw(ArgumentError("'x' must be a correlation matrix unless 'new' is true."))
     _red_green_image!(p, reverse(C; dims=2); nrgcols, title, zlim, xnames=labels, ynames=labels, xcols=labcols, ycols=labcols)
     p
@@ -1338,7 +1338,7 @@ function plotMEpairs(datME, y=nothing; names=nothing, main="Relationship between
         return p
     end
     if clusterMEs && k > 1 && size(X, 1) > 1
-        o = hclust(permutedims((1 .- cor(X)) ./ 2); method="average").order
+        o = hclust(permutedims((1 .- _cor(X)) ./ 2); method="average").order
         X, names = X[:, o], names[o]
     end
     if y !== nothing
@@ -1375,7 +1375,7 @@ function plotMEpairs(datME, y=nothing; names=nothing, main="Relationship between
             _lines!(p, _lowess(a[ok], b[ok])...; col=2)
         else
             p.usr = (0.0, 1.0, 0.0, 1.0)
-            r = abs(only(cor(_colmat(a), _colmat(b))))
+            r = abs(only(_cor(_colmat(a), _colmat(b))))
             if isnan(r)
                 _text!(p, 0.5, 0.5, "NA")
             else
@@ -1426,7 +1426,7 @@ function plotEigengeneNetworks(multiME, setLabels; names=nothing, letterSubPlots
     if excludeGrey
         sets = [(E[:, .!grey.(m)], m[.!grey.(m)]) for (E, m) in sets]
     end
-    C = [cor(Matrix{Float64}(E)) for (E, _) in sets]
+    C = [_cor(Matrix{Float64}(E)) for (E, _) in sets]
     labels = [string.(m) for (_, m) in sets]
     p = _canvas(canvas)
     cex, old = p.cex, p.mar

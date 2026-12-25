@@ -47,12 +47,16 @@ function scaleFreeFitIndex(k; nBreaks=10, removeFirst=false)
             pdk[i] = 0.0
         end
     end
-    logdk = log10.(dk)
+    logdk = [x < 0 ? NaN : log10(x) for x in dk]
     if removeFirst
         pdk = pdk[2:end]
         logdk = logdk[2:end]
     end
     logpdk = log10.(pdk .+ 1e-9)
+    keep = .!isnan.(logdk)               # as lm() does
+    logdk, logpdk = logdk[keep], logpdk[keep]
+    # No line can be fitted when the connectivities are all the same up to rounding.
+    hi - lo <= 1e-12 * abs(hi) && return (Rsquared_SFT=NaN, slope_SFT=NaN, truncatedExponentialAdjRsquared=NaN)
     function ols1(x, y)
         nn = length(x)
         mx = sum(x)/nn; my = sum(y)/nn
@@ -66,25 +70,18 @@ function scaleFreeFitIndex(k; nBreaks=10, removeFirst=false)
         (r2, beta)
     end
     r2_1, slope = ols1(logdk, logpdk)
-    # lm2
-    X2 = hcat(ones(length(logdk)), logdk, 10.0.^logdk)
-    A = transpose(X2)*X2
-    bvec = transpose(X2)*logpdk
-    adjr2 = NaN
-    try
-        if all(isfinite.(A)) && all(isfinite.(bvec))
-            beta2 = A \ bvec
-            pred2 = X2*beta2
-            my = sum(logpdk)/length(logpdk)
-            ssr2 = sum((pred2 .- my).^2)
-            sst2 = sum((logpdk .- my).^2)
-            r2_2 = sst2 == 0 ? 0.0 : ssr2/sst2
-            p = 3
-            nn = length(logpdk)
-            adjr2 = 1.0 - (1.0 - r2_2) * (nn - 1) / (nn - p)
-        end
-    catch
-        adjr2 = NaN
+    # Adding dk = 10^logdk: the part of it that a line in logdk leaves over is a second, orthogonal predictor.
+    # Like lm(), drop it when it is negligible.
+    residual(x, y) = (y0 = y .- mean(y); x0 = x .- mean(x); b = sum(abs2, x0); b == 0 ? y0 : y0 .- (sum(x0 .* y0) / b) .* x0)
+    dk1 = 10.0 .^ logdk
+    z = residual(logdk, residual(logdk, dk1))
+    nn = length(logpdk)
+    sst = sum(abs2, logpdk .- mean(logpdk))
+    r2_2, p = r2_1, 2
+    if norm(z) >= 1e-7 * norm(dk1)
+        r2_2 += sst == 0 ? 0.0 : sum(z .* logpdk)^2 / (sum(abs2, z) * sst)
+        p = 3
     end
+    adjr2 = nn > p ? 1 - (1 - r2_2) * (nn - 1) / (nn - p) : NaN
     (Rsquared_SFT=r2_1, slope_SFT=slope, truncatedExponentialAdjRsquared=adjr2)
 end

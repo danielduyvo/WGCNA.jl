@@ -50,7 +50,6 @@ end
 function WGCNA.plotFigure(p::WGCNAPlot; page::Integer=1)
     1 <= page <= length(p.pages) || throw(ArgumentError("the plot has $(length(p.pages)) pages."))
     fig = Makie.Figure(; size=(p.width, p.height), figure_padding=0, backgroundcolor=:white)
-    scenes = Dict{NTuple{4,Float64},Any}()
     i, shapes = 1, p.pages[page]
     while i <= length(shapes)
         s = shapes[i]

@@ -66,7 +66,7 @@ samples-by-genes; with `scale` the result is standardized by column. `kwargs` go
 `impute_knn`, whose limits apply within each module.
 """
 function imputeByModule(data::AbstractMatrix{<:Real}, labels::AbstractVector; excludeUnassigned::Bool=false,
-                        unassignedLabel=nonmissingtype(eltype(labels)) <: Real ? 0 : "grey",
+                        unassignedLabel=_numeric_labels(labels) ? 0 : "grey",
                         scale::Bool=true, kwargs...)
     length(labels) == size(data, 2) || throw(ArgumentError("need one label per column of data."))
     lab = replaceMissing(labels, unassignedLabel)

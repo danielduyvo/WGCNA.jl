@@ -8,9 +8,9 @@ _dissim_from_cor!(C, unsigned) = unsigned ? map!(c -> 1 - abs(c), C, C) : map!(c
 
 # Distances (centers x genes), the mean over sets or the largest.
 function _center_dist(centers, which, Xs, unsigned, useMean)
-    D = _dissim_from_cor!(cor(centers[1][:, which], Xs[1]), unsigned)
+    D = _dissim_from_cor!(_cor(centers[1][:, which], Xs[1]), unsigned)
     for s in 2:length(Xs)
-        E = _dissim_from_cor!(cor(centers[s][:, which], Xs[s]), unsigned)
+        E = _dissim_from_cor!(_cor(centers[s][:, which], Xs[s]), unsigned)
         useMean ? (D .+= E) : map!((a, b) -> isnan(a) ? b : isnan(b) ? a : max(a, b), D, D, E)
     end
     useMean && length(Xs) > 1 && (D ./= length(Xs))

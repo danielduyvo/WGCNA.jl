@@ -2,6 +2,10 @@ using WGCNA, Test
 isdefined(@__MODULE__, :EquivHarness) || include(joinpath(@__DIR__, "harness.jl"))
 using .EquivHarness: loadcases, matches
 
+# The references use pairwise-complete observations; the default refuses missing values.
+cor(x...; use="pairwise.complete.obs", kw...) = WGCNA.cor(x...; use=use, kw...)
+bicor(x...; use="pairwise.complete.obs", kw...) = WGCNA.bicor(x...; use=use, kw...)
+
 @testset "cor and bicor pairs" begin
     for (k, c) in loadcases("corpairs")
         X, Y = c["x"], c["y"]

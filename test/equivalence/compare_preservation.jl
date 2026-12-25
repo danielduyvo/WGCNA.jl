@@ -229,8 +229,8 @@ end
         # Sets without column names, a function for corFnc, and saved permutations.
         plain = MultiData([D[1].data[:, 1:80], D[3].data])
         @test mp(plain, [COLS["A"][1:80], nothing]).quality.Z[1][2] !== nothing
-        f(x; kw...) = cor(x; kw...)
-        f(x, y; kw...) = cor(x, y; kw...)
+        f(x; kw...) = cor(x; use="pairwise.complete.obs", kw...)
+        f(x, y; kw...) = cor(x, y; use="pairwise.complete.obs", kw...)
         @test isapprox(mp(N, COLS; corFnc=f, quickCor=0.1).quality.Z[1][2].data, mp(N, COLS; quickCor=0.1).quality.Z[1][2].data; rtol=1e-7, nans=true)
         mktempdir() do dir
             file = joinpath(dir, "perm.jls")

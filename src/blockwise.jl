@@ -192,8 +192,8 @@ end
 # Everything that _detect_modules needs to know about a single set.
 function _single_set(X, W, goodSamples, o; corType, kmeOptions, mergeCor)
     function kme(_, cols, E)
-        C = corType == "pearson" ? cor(X[:, cols], E; weights_x=W === nothing ? nothing : W[:, cols], kmeOptions...) :
-                                   bicor(X[:, cols], E; kmeOptions...)
+        C = corType == "pearson" ? _cor(X[:, cols], E; weights_x=W === nothing ? nothing : W[:, cols], kmeOptions...) :
+                                   _bicor(X[:, cols], E; kmeOptions...)
         o.networkType == "unsigned" ? map!(abs, C, C) : C
     end
     function reassign!(labels, index, MEs, minModuleSize)

@@ -36,7 +36,7 @@ function multiSetMEs(exprData::MultiData, colors=nothing; universalColors=nothin
     labels = universal ? universalColors : colors
     size(labels, 1) == dims.nGenes || throw(ArgumentError("the colors must have one entry per gene."))
     universal || size(labels, 2) == dims.nSets || throw(ArgumentError("'colors' must have one column per set."))
-    grey = something(grey, eltype(labels) <: Number ? 0 : "grey")
+    grey = something(grey, _numeric_labels(labels) ? 0 : "grey")
     genes = useGenes === nothing ? collect(1:dims.nGenes) : _nonneg_indices(useGenes, dims.nGenes, "useGenes")
     verbose > 0 && println("  "^indent, "multiSetMEs: Calculating module MEs.")
 
@@ -109,10 +109,10 @@ recomputed if their number differs from the number of labels, counting `unassdCo
 
 With `trapErrors`, a failure returns the input colors and `allOK=false`. `equalizeQuantiles`
 and a partial `useSets` always fail in R; here they work as documented. If fewer than two
-modules remain, both dendrograms are `nothing`, as in R.
+modules remain, both dendrograms are `nothing`, as in R. Genes whose label is missing stay out of all modules.
 """
 function mergeCloseModules(exprData, colors::AbstractVector; MEs=nothing, useSets=nothing, impute::Bool=true,
-        checkDataFormat::Bool=true, unassdColor=eltype(colors) <: Number ? 0 : "grey", corFnc="cor", corOptions=(;),
+        checkDataFormat::Bool=true, unassdColor=_numeric_labels(colors) ? 0 : "grey", corFnc="cor", corOptions=(;),
         useAbs::Bool=false, equalizeQuantiles::Bool=false, quantileSummary::AbstractString="mean",
         consensusQuantile::Real=0, cutHeight::Real=0.2, iterate::Bool=true, relabel::Bool=false, colorSeq=nothing,
         getNewMEs::Bool=true, getNewUnassdME::Bool=true, trapErrors::Bool=false, verbose::Integer=1, indent::Integer=0)
@@ -186,7 +186,7 @@ function _merge_close(colors, MEs, ref, grey, eigengenes, dissimilarity; cutHeig
         Tree, leaves = tree(MEs)
         first_ && (oldTree = Tree)
         first_ = false
-        value = Dict(prefix * _r_string(c) => c for c in unique(colors))
+        value = Dict(prefix * _r_string(c) => c for c in unique(colors) if !isnan_or_missing(c))
         keep = Dict{Int,Any}()                          # branch => label of its first module
         target = Dict{eltype(colors),eltype(colors)}()
         for (leaf, branch) in zip(leaves, cutree(Tree; h=cutHeight))
@@ -200,10 +200,10 @@ function _merge_close(colors, MEs, ref, grey, eigengenes, dissimilarity; cutHeig
 
     new = merged
     if relabel
-        levels = sort(unique(merged))
-        bySize = levels[sortperm([-count(==(l), merged) for l in levels])]
+        levels = sort(unique(filter(!isnan_or_missing, merged)))
+        bySize = levels[sortperm([-count(isequal(l), merged) for l in levels])]
         bySize = [l for l in bySize if l != grey]
-        seq = something(colorSeq, eltype(original) <: Number ? (1:length(unique(original))) :
+        seq = something(colorSeq, _numeric_labels(original) ? (1:length(unique(original))) :
                                   labels2colors(collect(1:length(levels))))
         length(seq) >= length(bySize) || throw(ArgumentError("colorSeq is shorter than the number of modules."))
         rename = Dict(zip(bySize, seq))
@@ -244,9 +244,10 @@ reassigned genes, and a merge needs genes of at least two *other* modules above 
 Also as in R, giving `threshNumber` turns merging off, leaving only reassignment; that is
 an upstream bug, and a warning says so. R fails when only one module is given.
 """
-function moduleMergeUsingKME(datExpr::AbstractMatrix{Float64}, colorh::AbstractVector; ME=nothing, MEnames=nothing,
+function moduleMergeUsingKME(datExpr::AbstractMatrix{<:Real}, colorh::AbstractVector; ME=nothing, MEnames=nothing,
         threshPercent::Real=50, mergePercent::Real=25, reassignModules::Bool=true, convertGrey::Bool=true,
         omitColors="grey", reassignScale::Real=1, threshNumber::Union{Nothing,Real}=nothing, verbose::Integer=0)
+    datExpr = _float(datExpr)
     colorOut = _r_string.(colorh)
     length(colorOut) == size(datExpr, 2) || throw(ArgumentError("color vector must match the columns of datExpr."))
     E, names = _me_table(ME === nothing ? moduleEigengenes(datExpr, colorOut; excludeGrey=true) : ME, MEnames)
@@ -258,7 +259,7 @@ function moduleMergeUsingKME(datExpr::AbstractMatrix{Float64}, colorh::AbstractV
     isempty(o) && throw(ArgumentError("there are no modules outside omitColors."))
     threshNumber === nothing ||
         @warn "moduleMergeUsingKME: as in WGCNA 1.74, no modules are merged when threshNumber is given; use threshPercent."
-    modules, D = modules[o], cor(datExpr, E[:, o])
+    modules, D = modules[o], _cor(datExpr, E[:, o])
     colorOut[in(omit).(colorOut)] .= "grey"
     log = Vector{String}[]
 
@@ -308,7 +309,7 @@ function moduleMergeUsingKME(datExpr::AbstractMatrix{Float64}, colorh::AbstractV
         length(left) == length(modules) && break
         modules = left
         e = moduleEigengenes(datExpr, colorOut; excludeGrey=true)
-        D = cor(datExpr, e.eigengenes)
+        D = _cor(datExpr, e.eigengenes)
     end
     (moduleColors=colorOut, mergeLog=isempty(log) ? nothing : permutedims(reduce(hcat, log)))
 end
@@ -321,8 +322,9 @@ Proportion of the variance of each module's genes explained by its eigengene: th
 squared correlation. `MEs` is a [`ModuleEigengenes`](@ref), or a matrix with column names
 `MEnames` ("ME" plus the label), with one column per distinct color.
 """
-function propVarExplained(datExpr::AbstractMatrix{Float64}, colors::AbstractVector, MEs; MEnames=nothing,
+function propVarExplained(datExpr::AbstractMatrix{<:Real}, colors::AbstractVector, MEs; MEnames=nothing,
                           corFnc="cor", corOptions=(;))
+    datExpr = _float(datExpr)
     E, names = _me_table(MEs, MEnames)
     mods = _label_levels(colors)
     length(mods) == size(E, 2) || throw(ArgumentError("number of distinct colors differs from the number of eigengenes."))
@@ -375,7 +377,7 @@ Association of module eigengenes with one trait per set, as modules x sets matri
 function multiData_eigengeneSignificance(multiData::MultiData, multiTrait::MultiData, moduleLabels::AbstractVector;
         multiEigengenes=nothing, useModules=nothing, corAndPvalueFnc=corAndPvalue, corOptions=(;),
         corComponent::AbstractString="cor", getQvalues::Bool=false, setNames=nothing, excludeGrey::Bool=true,
-        greyLabel=eltype(moduleLabels) <: Number ? 0 : "grey")
+        greyLabel=_numeric_labels(moduleLabels) ? 0 : "grey")
     n = checkSets(multiData).nSets
     length(multiTrait) == n || throw(ArgumentError("multiTrait must have one set per set of multiData."))
     MEs = multiEigengenes !== nothing ? multiEigengenes :
@@ -396,7 +398,7 @@ function multiData_eigengeneSignificance(multiData::MultiData, multiTrait::Multi
     for k in 1:n
         E, y = tables[k][1], _colmat(multiTrait[k].data)
         size(y, 2) == 1 || throw(ArgumentError("multiTrait must hold a single trait in each set."))
-        r = corAndPvalueFnc(E, y; corOptions...)
+        r = corAndPvalueFnc(E, y; _cor_options(corOptions)...)
         c = findfirst(s -> occursin(corComponent, String(s)), keys(r))
         c === nothing && throw(ArgumentError("corAndPvalueFnc did not return a component named like \"$corComponent\"."))
         p = haskey(r, :p) ? r.p : haskey(r, :p_value) ? r.p_value :
@@ -435,5 +437,5 @@ function alignExpr(datExpr::AbstractMatrix{<:Real}, y::Union{Nothing,AbstractVec
     X = _colmat(datExpr)
     ref = y === nothing ? X[:, 1] : Float64.(y)
     length(ref) == size(X, 1) || throw(ArgumentError("Incompatible number of samples in 'datExpr' and 'y'."))
-    _r_scale(X .* sign.(cor(_colmat(ref), X)))
+    _r_scale(X .* sign.(_cor(_colmat(ref), X)))
 end

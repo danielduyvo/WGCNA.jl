@@ -1,57 +1,37 @@
-function overlapTable(labels1, labels2; na_rm::Bool=true, ignore=nothing,
-                     levels1=nothing, levels2=nothing, log_p::Bool=false)
-    l1 = collect(labels1)
-    l2 = collect(labels2)
-    length(l1) == length(l2) || throw(ArgumentError("Lengths of labels1 and labels2 must be the same."))
-    if na_rm
-        keep = [!isnan_or_missing(l1[i]) && !isnan_or_missing(l2[i]) for i in eachindex(l1)]
-        l1 = l1[keep]; l2 = l2[keep]
+"""
+    overlapTable(labels1, labels2; na_rm=true, ignore=nothing, levels1=nothing, levels2=nothing, log_p=false)
+        -> (countTable, pTable, expected, fraction)
+
+Overlap of every module of `labels1` (rows) with every module of `labels2` (columns): genes in common, the
+hypergeometric p-value for at least that many, the number expected by chance, and the ratio of both numbers.
+Rows and columns follow `levels1` and `levels2`, by default the sorted labels without those in `ignore`. With
+`na_rm`, genes without a label on either side are left out altogether.
+"""
+function overlapTable(labels1, labels2; na_rm::Bool=true, ignore=nothing, levels1=nothing, levels2=nothing, log_p::Bool=false)
+    length(labels1) == length(labels2) || throw(ArgumentError("Lengths of labels1 and labels2 must be the same."))
+    keep = [!na_rm || !(isnan_or_missing(a) || isnan_or_missing(b)) for (a, b) in zip(labels1, labels2)]
+    _overlap(vec(collect(labels1))[keep], vec(collect(labels2))[keep], ignore, levels1, levels2, log_p)
+end
+
+function _overlap(l1, l2, ignore, levels1, levels2, log_p)
+    levels(l, given) = given !== nothing ? collect(given) :
+        [x for x in sort(unique(l)) if ignore === nothing || !(x in ignore)]
+    lev1, lev2 = levels(l1, levels1), levels(l2, levels2)
+    # Each gene goes to one cell; the last row and column hold labels that are not listed.
+    n1, n2 = length(lev1), length(lev2)
+    row, col = Dict(l => i for (i, l) in enumerate(lev1)), Dict(l => i for (i, l) in enumerate(lev2))
+    counts = zeros(Int, n1 + 1, n2 + 1)
+    for (a, b) in zip(l1, l2)
+        counts[get(row, a, n1 + 1), get(col, b, n2 + 1)] += 1
     end
-    if levels1 === nothing
-        levels1 = sort(unique(l1))
-        if ignore !== nothing
-            levels1 = [x for x in levels1 if !(x in ignore)]
-        end
-    end
-    if levels2 === nothing
-        levels2 = sort(unique(l2))
-        if ignore !== nothing
-            levels2 = [x for x in levels2 if !(x in ignore)]
-        end
-    end
-    levels1 = collect(levels1)
-    levels2 = collect(levels2)
-    n1 = length(levels1); n2 = length(levels2)
-    countMat = zeros(Int, n1, n2)
-    pMat = zeros(Float64, n1, n2)
-    expected = zeros(Float64, n1, n2)
-    nAll = length(l1)
-    if n1 > 0 && n2 > 0
-        for m1 in 1:n1
-            for m2 in 1:n2
-                m1Members = [l1[i] == levels1[m1] for i in eachindex(l1)]
-                m2Members = [l2[i] == levels2[m2] for i in eachindex(l2)]
-                n1c = sum(m1Members)
-                n2c = sum(m2Members)
-                n12 = sum(m1Members .& m2Members)
-                pMat[m1, m2] = n12 > 0 ? _phyper_upper(n12 - 1, n1c, nAll - n1c, n2c; logp=log_p) : (log_p ? 0.0 : 1.0)
-                # R: if (.n12 > 0) phyper(...) else 1-log.p ; for log.p, 1-log.p? R uses 1-log.p (weird). Keep as above approx.
-                countMat[m1, m2] = n12
-                expected[m1, m2] = n1c * n2c / nAll
-            end
-        end
-    end
-    fraction = zeros(Float64, n1, n2)
-    for i in 1:n1, j in 1:n2
-        fraction[i, j] = expected[i, j] == 0 ? 0.0 : countMat[i, j] / expected[i, j]
-    end
-    # pMat NA handling
-    for i in 1:n1, j in 1:n2
-        if isnan(pMat[i, j])
-            pMat[i, j] = 1.0
-        end
-    end
-    (countTable=countMat, pTable=pMat, expected=expected, fraction=fraction)
+    size1, size2, total = vec(sum(counts; dims=2)), vec(sum(counts; dims=1)), length(l1)
+    countTable = counts[1:n1, 1:n2]
+    expected = Float64[size1[i] * size2[j] / total for i in 1:n1, j in 1:n2]
+    p(i, j) = countTable[i, j] == 0 ? (log_p ? 0.0 : 1.0) :
+        _phyper_upper(countTable[i, j] - 1, size1[i], total - size1[i], size2[j]; logp=log_p)
+    pTable = Float64[(q = p(i, j); isnan(q) ? 1.0 : q) for i in 1:n1, j in 1:n2]
+    fraction = Float64[expected[i, j] == 0 ? 0.0 : countTable[i, j] / expected[i, j] for i in 1:n1, j in 1:n2]
+    (countTable=countTable, pTable=pTable, expected=expected, fraction=fraction)
 end
 
 function isnan_or_missing(x)
@@ -59,104 +39,47 @@ function isnan_or_missing(x)
     (x isa Real) && isnan(x)
 end
 
-function matchLabels(source, reference; pThreshold::Float64=5e-2, na_rm::Bool=true,
-                    ignoreLabels=nothing, extraLabels=nothing)
-    srcmat = Matrix{Float64}(source)
-    nr, nc = size(srcmat)
-    length(reference) == nr || throw(ArgumentError("Number of rows of source must equal length of reference."))
-    if ignoreLabels === nothing
-        ignoreLabels = isa(reference, AbstractVector{<:Number}) ? [0] : ["grey"]
-    end
-    if extraLabels === nothing
-        extraLabels = isa(reference, AbstractVector{<:Number}) ? collect(1:1000) : standardColors()
-    end
-    ignoreLabels = collect(ignoreLabels)
-    extraLabels = collect(extraLabels)
-    result = fill(NaN, nr, nc)
-    for col in 1:nc
-        src = srcmat[:, col]
-        tab = overlapTable(src, reference; na_rm=na_rm, ignore=ignoreLabels)
-        cT = tab.countTable; pT = tab.pTable
-        if size(cT,1)==0 || size(cT,2)==0
-            result[:, col] = src
+"""
+    matchLabels(source, reference; pThreshold=0.05, na_rm=true, ignoreLabels, extraLabels) -> Matrix
+
+Relabel each column of `source` (a matrix, or a vector for one column) so that modules overlapping significantly
+with a module in `reference` take its label. Other modules get the first unused `extraLabels` (default 1:1000 or
+[`standardColors`](@ref)()); `ignoreLabels` (default 0 or `"grey"`) stay as they are. Labels are numbers or strings, and
+the result has those of `reference`. Missing labels stay `NaN` or `missing`. With `na_rm`, so does a module that occurs only
+where `reference` is missing, as nothing can be said about it.
+
+As in R, the least overlapping source module is never tried, even if it overlaps significantly.
+"""
+function matchLabels(source, reference::AbstractVector; pThreshold::Real=5e-2, na_rm::Bool=true, ignoreLabels=nothing, extraLabels=nothing)
+    numeric = _numeric_labels(reference)
+    src = source isa AbstractVector ? reshape(source, :, 1) : source
+    size(src, 1) == length(reference) || throw(ArgumentError("Number of rows of 'source' must equal the length of 'reference'."))
+    ignore = something(ignoreLabels, numeric ? [0] : ["grey"])
+    ignore = ignore isa AbstractVector ? ignore : [ignore]
+    extra = something(extraLabels, numeric ? (1:1000) : standardColors())
+    ignored = Set(_r_string.(ignore))
+    levels(x) = [l for l in sort(unique(filter(!isnan_or_missing, x))) if !(_r_string(l) in ignored)]
+    none = numeric ? NaN : missing
+    result = Matrix{Any}(undef, size(src))
+    for (col, x) in enumerate(eachcol(src))
+        both = [!na_rm || !(isnan_or_missing(a) || isnan_or_missing(b)) for (a, b) in zip(x, reference)]
+        mods, refMods = levels(x[both]), levels(reference[both])
+        if isempty(mods) || isempty(refMods)
+            result[:, col] = [isnan_or_missing(l) ? none : l for l in x]
             continue
         end
-        # pOrder: for each column (reference module), order rows by p ascending
-        pOrder = zeros(Int, size(pT,1), size(pT,2))
-        for j in 1:size(pT,2)
-            pOrder[:, j] = sortperm(pT[:, j])  # ascending
+        P = overlapTable(x, reference; na_rm=na_rm, levels1=mods, levels2=refMods).pTable
+        new = Dict{String,Any}(_r_string(l) => l for l in ignore)
+        for r in sortperm(vec(minimum(P, dims=1)))
+            free = filter(s -> !haskey(new, _r_string(mods[s])), sortperm(P[:, r])[1:(end - 1)])
+            isempty(free) || P[free[1], r] > pThreshold || (new[_r_string(mods[free[1]])] = refMods[r])
         end
-        bestOrder = sortperm([minimum(pT[:, j]) for j in 1:size(pT,2)])
-        refMods = collect(keys_or_values(tab, 2))  # placeholder
-        # refMods from levels2; need extract. We didn't store levels. Re-derive.
-        # We'll recompute levels2
-        # For simplicity, use column indices as mod labels? R uses levels. Need levels.
-        # We'll handle by recomputing levels2
-        srcLevels = sort(unique([x for x in src if !(x in ignoreLabels)]))
-        refLevels = sort(unique([x for x in reference if !(x in ignoreLabels)]))
-        if isa(reference, AbstractVector{<:Number})
-            refMods = refLevels
-        else
-            refMods = refLevels
+        used = union(ignored, _r_string.(refMods), _r_string.(mods))
+        spare = Iterators.Stateful(e for e in extra if !(_r_string(e) in used))
+        for m in mods
+            haskey(new, _r_string(m)) || (new[_r_string(m)] = isempty(spare) ? none : popfirst!(spare))
         end
-        sourceMods = srcLevels
-        newLabels = Dict{Any,Any}()
-        for m in sourceMods
-            newLabels[m] = missing
-        end
-        for rm in 1:length(bestOrder)
-            bestInd = 1
-            done = false
-            while !done && bestInd < length(sourceMods)
-                bm = pOrder[bestInd, bestOrder[rm]]
-                # bm is row index (1-based) into sourceMods? pOrder contains indices into sourceMods sorted by p.
-                # Need map: pOrder[bestInd, col] is index of source module with bestInd-th smallest p.
-                bm_mod = sourceMods[pOrder[bestInd, bestOrder[rm]]]
-                bp = pT[pOrder[bestInd, bestOrder[rm]], bestOrder[rm]]
-                if bp > pThreshold
-                    done = true
-                elseif !haskey(newLabels, bm_mod) || newLabels[bm_mod] === missing
-                    newLabels[bm_mod] = refMods[bestOrder[rm]]
-                    done = true
-                end
-                bestInd += 1
-            end
-        end
-        if length(ignoreLabels) > 0
-            for ig in ignoreLabels
-                newLabels[ig] = ig
-            end
-        end
-        # unassigned
-        unassigned_src = [s for s in src if (haskey(newLabels, s) && newLabels[s] === missing)]
-        if !isempty(unassigned_src)
-            # assign extraLabels
-            nExtra = sum(v === missing for v in values(newLabels))
-            avail = [e for e in extraLabels if !(e in refMods) && !(e in ignoreLabels) && !(e in keys(newLabels))]
-            k = 1
-            for m in sourceMods
-                if newLabels[m] === missing
-                    if k <= length(avail) && k <= nExtra
-                        newLabels[m] = avail[k]
-                        k += 1
-                    end
-                end
-            end
-        end
-        # map back
-        for i in 1:nr
-            s = src[i]
-            if haskey(newLabels, s) && newLabels[s] !== missing
-                result[i, col] = newLabels[s]
-            else
-                result[i, col] = s
-            end
-        end
+        result[:, col] = [isnan_or_missing(l) ? none : get(new, _r_string(l), none) for l in x]
     end
-    result
-end
-
-function keys_or_values(tab, idx)
-    # unused placeholder
-    collect(1:size(tab.countTable, idx))
+    numeric && all(l -> l isa Number, result) ? Float64.(result) : identity.(result)
 end

@@ -250,7 +250,7 @@ struct _PreservationOptions
 end
 
 # Whether correlations of any columns follow from columns prepared one at a time.
-_preparable(o) = o.isCor || (o.fn === bicor && issubset(keys(o.fnOptions), (:use, :maxPOutliers, :pearsonFallback)) &&
+_preparable(o) = o.isCor || (o.fn === bicor && !_all_obs(get(o.fnOptions, :use, "p")) && issubset(keys(o.fnOptions), (:use, :maxPOutliers, :pearsonFallback)) &&
     get(o.fnOptions, :pearsonFallback, "individual") != "all")
 
 function _ExprSide(X::Matrix{Float64}, W, o::_PreservationOptions)
@@ -290,8 +290,8 @@ function _module_cor_raw(s::_ExprSide, idx, o)
         end
         return C
     end
-    s.W === nothing ? o.fn(s.X[:, idx]; o.fnOptions..., quick=o.quick) :
-                      o.fn(s.X[:, idx]; o.fnOptions..., quick=o.quick, weights_x=s.W[:, idx])
+    s.W === nothing ? _pairwise(o.fn)(s.X[:, idx]; o.fnOptions..., quick=o.quick) :
+                      _pairwise(o.fn)(s.X[:, idx]; o.fnOptions..., quick=o.quick, weights_x=s.W[:, idx])
 end
 
 # Eigengene of the genes `idx`, equal to that of `moduleEigengenes`.
@@ -317,13 +317,13 @@ function _kme(s::_ExprSide, ME::Matrix{Float64}, o)
             _bicor_slow!(R, s.X, ME, s.prep, E, Float64(get(o.fnOptions, :maxPOutliers, 1)), 0, true, 1)
         _finalize_cross!(R, s.prep.invalid, E.invalid)
     else
-        s.W === nothing ? o.fn(s.X, ME; o.fnOptions...) : o.fn(s.X, ME; o.fnOptions..., weights_x=s.W)
+        s.W === nothing ? _pairwise(o.fn)(s.X, ME; o.fnOptions...) : _pairwise(o.fn)(s.X, ME; o.fnOptions..., weights_x=s.W)
     end
     isempty(s.fewSamples) || (K[s.fewSamples, :] .= NaN)
     K
 end
 
-_assoc(o, x, y) = o.isCor ? _vector_cor(x, y) : o.fn(_colmat(x), _colmat(y); o.fnOptions...)[1]
+_assoc(o, x, y) = o.isCor ? _vector_cor(x, y) : _pairwise(o.fn)(_colmat(x), _colmat(y); o.fnOptions...)[1]
 _assoc_lower(o, X, Y) = o.isCor ? _lower_cor(X, Y) : size(X, 1) < 2 ? NaN : _assoc(o, _lower_entries(X), _lower_entries(Y))
 
 # The genes behind each position of the three data sets that R assembles for one
@@ -386,7 +386,7 @@ function _core_stats(ref::_ExprSide, test::_ExprSide, d::_Draw, positions, prope
     ME = [reduce(hcat, [_module_eigengene(s, idx[pos]) for pos in positions]) for (s, idx) in ((ref, d.refP), (test, d.test))]
     K = (_kme(ref, ME[1], o), _kme(test, ME[2], o))
     for side in 1:2
-        E = o.fn(ME[side]; o.fnOptions...)
+        E = _pairwise(o.fn)(ME[side]; o.fnOptions...)
         for m in 1:M
             top = -Inf
             for j in 1:M
@@ -910,8 +910,8 @@ function modulePreservation(multiData::MultiData, multiColor; multiWeights=nothi
     fn = _cor_function(corFnc)
     multiWeights === nothing || dataIsExpr || throw(ArgumentError("Weights cannot be supplied when 'dataIsExpr' is false."))
     multiWeights === nothing || fn !== bicor || throw(ArgumentError("bicor does not accept weights."))
-    fnOptions = NamedTuple(corOptions)
-    o = _PreservationOptions(fn, fnOptions, fn === cor && issubset(keys(fnOptions), (:use,)), _preservation_fn_name(corFnc),
+    fnOptions = _cor_options(corOptions)
+    o = _PreservationOptions(fn, fnOptions, fn === cor && issubset(keys(fnOptions), (:use,)) && !_all_obs(get(fnOptions, :use, "p")), _preservation_fn_name(corFnc),
                              quickCor, type[1], useInterpolation, calculateCor_kIMall, calculateClusterCoeff, dataIsExpr)
 
     X = Matrix{Float64}[Matrix{Float64}(s.data) for s in multiData]
@@ -927,7 +927,7 @@ function modulePreservation(multiData::MultiData, multiColor; multiWeights=nothi
     colors = _colors_by_set(multiColor, setNames)
     known = findfirst(!isnothing, colors)
     known === nothing && throw(ArgumentError("No valid color lists found."))
-    numeric = nonmissingtype(eltype(colors[known])) <: Number
+    numeric = _numeric_labels(colors[known])
     goldName = something(goldName, greyName === nothing ? (numeric ? 0.1 : "gold") : greyName isa Number ? 0.1 : "gold")
     greyName = something(greyName, numeric ? 0 : "grey")
     grey, goldLabel = _r_string(greyName), _r_string(goldName)

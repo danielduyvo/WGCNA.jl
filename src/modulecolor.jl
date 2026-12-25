@@ -140,6 +140,7 @@ function labels2colors(labels::AbstractArray;
     nRepeats = nmax > length(cs) ? div(nmax - 1, length(cs)) + 1 : 1
     extColorSeq = _extended_color_seq(cs, nRepeats)
 
+    any(<(0), nLabels) && throw(ArgumentError("labels must not be negative."))
     colors = fill(String("grey"), size(labels))
     @inbounds for i in eachindex(nLabels)
         v = nLabels[i]
@@ -156,6 +157,7 @@ end
 
 # Numeric labels pass through; other labels are factor-coded the way R does.
 function _label_codes(labels::AbstractArray{<:Real}, cs, commonColorCode::Bool)
+    eltype(labels) === Bool && return _label_codes(string.(labels), cs, commonColorCode)
     codes = Array{Float64}(undef, size(labels))
     @inbounds for i in eachindex(labels)
         x = labels[i]
@@ -165,11 +167,12 @@ function _label_codes(labels::AbstractArray{<:Real}, cs, commonColorCode::Bool)
 end
 
 function _label_codes(labels::AbstractArray, cs, commonColorCode::Bool)
+    _numeric_labels(labels) && return _label_codes(Float64.(coalesce.(labels, NaN)), cs, commonColorCode)
     codes = Array{Float64}(undef, size(labels))
     if commonColorCode
         vals = vec(collect(labels))
         levels = sort!(unique(l -> string(l), vals))
-        levidx = Dict(l => i for (i, l) in enumerate(levels))
+        levidx = Dict(string(l) => i for (i, l) in enumerate(levels))
         @inbounds for (k, i) in enumerate(eachindex(labels))
             x = vals[k]
             codes[i] = x === missing ? NaN : Float64(levidx[string(x)])
@@ -179,7 +182,7 @@ function _label_codes(labels::AbstractArray, cs, commonColorCode::Bool)
         for j in axes(labels, 2)
             vals = collect(view(labels, :, j))
             levels = sort!(unique(l -> string(l), vals))
-            levidx = Dict(l => i for (i, l) in enumerate(levels))
+            levidx = Dict(string(l) => i for (i, l) in enumerate(levels))
             @inbounds for i in axes(labels, 1)
                 x = vals[i]
                 codes[i, j] = x === missing ? NaN : Float64(levidx[string(x)])

@@ -157,7 +157,7 @@ function _eigengene_cors(multiME, setLabels, excludeGrey, greyLabel)
     names === nothing && (names = ["ME$i" for i in 1:size(multiME[1].data, 2)])
     use = [!excludeGrey || String(chop(s; head=min(2, length(s)), tail=0)) != _r_string(greyLabel) for s in names]
     any(use) || throw(ArgumentError("no eigengenes are left without the grey one."))
-    [cor(Matrix{Float64}(s.data[:, use])) for s in multiME], _make_unique(names[use])
+    [_cor(Matrix{Float64}(s.data[:, use])) for s in multiME], _make_unique(names[use])
 end
 _eigengene_cors(MEs::AbstractVector{ModuleEigengenes}, args...) = _eigengene_cors(MultiData([DataSet(M.eigengenes;
     colnames=moduleColor_getMEprefix() .* M.levels) for M in MEs]), args...)

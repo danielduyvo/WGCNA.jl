@@ -30,108 +30,29 @@ function _as_matrix(x)
 end
 
 """
-    corAndPvalue(x; y=nothing, use="pairwise.complete.obs", alternative="two.sided", kwargs...)
+    corAndPvalue(x, y=nothing; use="pairwise.complete.obs", alternative="two.sided", kwargs...)
+        -> (cor, p, Z, t, nObs)
 
-R's `corAndPvalue`. Returns a NamedTuple (cor, p, Z, t, nObs).
+Correlations with Student p-values, Fisher Z, t statistics and the number of samples present in both columns.
+`kwargs` go to [`cor`](@ref); as in R, `nObs` does not take weights into account.
 """
-function corAndPvalue(x, y=nothing; use::AbstractString="pairwise.complete.obs",
-                      alternative::AbstractString="two.sided", kwargs...)
-    ia = _match_arg_alternative(alternative)
-    X = _as_matrix(x)
-    corMat = if y === nothing
-        cor(X; use=use, kwargs...)
-    else
-        Y = _as_matrix(y)
-        cor(X, Y; use=use, kwargs...)
-    end
-    finMat = .!isnan.(X)
-    if y === nothing
-        np = (finMat' * finMat)
-    else
-        Y = _as_matrix(y)
-        finY = .!isnan.(Y)
-        np = (finMat' * finY)
-    end
-    np = Float64.(np)
-    # Z, T, p elementwise
-    Z = similar(corMat, Float64)
-    Tt = similar(corMat, Float64)
-    P = similar(corMat, Float64)
-    for i in eachindex(corMat)
-        c = corMat[i]
-        n = np[i]
-        # Z
-        if c == 1.0
-            Z[i] = Inf
-        elseif c == -1.0
-            Z[i] = -Inf
-        else
-            Z[i] = 0.5 * log((1 + c) / (1 - c)) * sqrt(max(n - 2, 0))      # without data c is NaN
-        end
-        denom = sqrt(1 - c*c)
-        if ia == "two.sided"
-            Ti = (denom == 0 || n <= 2) ? (c >= 0 ? Inf : -Inf) : sqrt(n - 2) * abs(c) / denom
-            Tt[i] = Ti
-            P[i] = 2 * _pt_cdf(Ti, n - 2; lower_tail=false)
-        elseif ia == "less"
-            Ti = (denom == 0 || n <= 2) ? (c >= 0 ? Inf : -Inf) : sqrt(n - 2) * c / denom
-            Tt[i] = Ti
-            P[i] = _pt_cdf(Ti, n - 2; lower_tail=true)
-        else
-            Ti = (denom == 0 || n <= 2) ? (c >= 0 ? Inf : -Inf) : sqrt(n - 2) * c / denom
-            Tt[i] = Ti
-            P[i] = _pt_cdf(Ti, n - 2; lower_tail=false)
-        end
-    end
-    return (cor=corMat, p=P, Z=Z, t=Tt, nObs=np)
-end
+corAndPvalue(x, y=nothing; use::AbstractString="pairwise.complete.obs", alternative::AbstractString="two.sided", kwargs...) =
+    _cor_and_pvalue(cor, :cor, x, y, alternative; use=use, kwargs...)
 
-function bicorAndPvalue(x, y=nothing; use::AbstractString="pairwise.complete.obs",
-                        alternative::AbstractString="two.sided", kwargs...)
-    ia = _match_arg_alternative(alternative)
+"[`corAndPvalue`](@ref) with [`bicor`](@ref); the correlations are named `bicor`."
+bicorAndPvalue(x, y=nothing; use::AbstractString="pairwise.complete.obs", alternative::AbstractString="two.sided", kwargs...) =
+    _cor_and_pvalue(bicor, :bicor, x, y, alternative; use=use, kwargs...)
+
+function _cor_and_pvalue(f, name, x, y, alternative; options...)
+    tail = _match_arg_alternative(alternative)
     X = _as_matrix(x)
-    corMat = if y === nothing
-        bicor(X; use=use, kwargs...)
-    else
-        Y = _as_matrix(y)
-        bicor(X, Y; use=use, kwargs...)
-    end
-    finMat = .!isnan.(X)
-    if y === nothing
-        np = (finMat' * finMat)
-    else
-        Y = _as_matrix(y)
-        finY = .!isnan.(Y)
-        np = (finMat' * finY)
-    end
-    np = Float64.(np)
-    Z = similar(corMat, Float64)
-    Tt = similar(corMat, Float64)
-    P = similar(corMat, Float64)
-    for i in eachindex(corMat)
-        c = corMat[i]
-        n = np[i]
-        if c == 1.0
-            Z[i] = Inf
-        elseif c == -1.0
-            Z[i] = -Inf
-        else
-            Z[i] = 0.5 * log((1 + c) / (1 - c)) * sqrt(max(n - 2, 0))      # without data c is NaN
-        end
-        denom = sqrt(1 - c*c)
-        if ia == "two.sided"
-            Ti = (denom == 0 || n <= 2) ? (c >= 0 ? Inf : -Inf) : sqrt(n - 2) * abs(c) / denom
-            Tt[i] = Ti
-            P[i] = 2 * _pt_cdf(Ti, n - 2; lower_tail=false)
-        elseif ia == "less"
-            Ti = (denom == 0 || n <= 2) ? (c >= 0 ? Inf : -Inf) : sqrt(n - 2) * c / denom
-            Tt[i] = Ti
-            P[i] = _pt_cdf(Ti, n - 2; lower_tail=true)
-        else
-            Ti = (denom == 0 || n <= 2) ? (c >= 0 ? Inf : -Inf) : sqrt(n - 2) * c / denom
-            Tt[i] = Ti
-            P[i] = _pt_cdf(Ti, n - 2; lower_tail=false)
-        end
-    end
-    return (bicor=corMat, p=P, Z=Z, t=Tt, nObs=np)
+    Y = y === nothing ? X : _as_matrix(y)
+    C = y === nothing ? f(X; options...) : f(X, Y; options...)
+    N = Float64.(.!isnan.(X))' * Float64.(.!isnan.(Y))
+    root(n) = sqrt(max(n - 2, 0))           # correlations of fewer than two samples are NaN already
+    Z = ((c, n) -> 0.5 * log((1 + c) / (1 - c)) * root(n)).(C, N)
+    T = ((c, n) -> root(n) * (tail == "two.sided" ? abs(c) : c) / sqrt(1 - c^2)).(C, N)
+    P = ((t, n) -> _pt_cdf(t, n - 2; lower_tail=tail == "less")).(T, N)
+    tail == "two.sided" && (P .*= 2)
+    NamedTuple{(name, :p, :Z, :t, :nObs)}((C, P, Z, T, N))
 end

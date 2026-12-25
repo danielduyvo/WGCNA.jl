@@ -89,21 +89,6 @@ function quantile_type1(v::AbstractVector{Float64}, p::Real)
     scratch[i]
 end
 
-"""
-    _orderstat_2!(v::AbstractVector{Float64}, r::Int) -> (Float64, Float64)
-
-Return `(r, r+1)`-th smallest of the first `r+1`-relevant entries of `v`
-(1-based order statistics `r`, `r+1`). Mutates `v`. Requires `1 <= r < length(v)`.
-O(n) expected.
-"""
-function _orderstat_2!(v::AbstractVector{Float64}, r::Int)
-    partialsort!(v, r + 1)                     # v[r+1] = (r+1)-th smallest
-    x1 = v[r]
-    x2 = @view v[(r + 1):end]
-    x2 = _minfinite(x2)                        # min of the suffix = (r+2)-th o.s.
-    x1, x2
-end
-
 # -- min/max helpers over a pre-compacted (finite) vector ----------------------
 
 function _minfinite(v::AbstractVector{Float64})
@@ -138,7 +123,8 @@ end
 Column-wise type-7 quantile, ignoring NAs: `quantile(X[:, j], p)` for each column.
 O(m·n) time, O(m) space.
 """
-function colQuantileC_type7(X::AbstractMatrix{Float64}, p::Real)
+function colQuantileC_type7(X::AbstractMatrix{<:Real}, p::Real)
+    X = _float(X)
     m, n = size(X)
     out = Vector{Float64}(undef, n)
     @inbounds for j in 1:n
@@ -153,7 +139,8 @@ end
 
 Row-wise type-7 quantile, ignoring NAs. O(m·n) time, O(n) space.
 """
-function rowQuantileC_type7(X::AbstractMatrix{Float64}, p::Real)
+function rowQuantileC_type7(X::AbstractMatrix{<:Real}, p::Real)
+    X = _float(X)
     m, n = size(X)
     out = Vector{Float64}(undef, m)
     for i in 1:m

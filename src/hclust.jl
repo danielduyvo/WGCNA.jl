@@ -122,11 +122,12 @@ An intermediate NaN on the NN-chain path (Ward's `Inf - Inf` on overflowing
 input) raises an `ArgumentError`, where fastcluster's R glue reports "NaN
 dissimilarity value in intermediate results."
 """
-function hclust(d::AbstractMatrix{Float64};
+function hclust(d::AbstractMatrix{<:Real};
                 method::AbstractString="complete",
                 members::Union{AbstractVector{<:Integer},Nothing}=nothing,
                 labels::Union{AbstractVector,Nothing}=nothing,
                 distmethod::Union{AbstractString,Nothing}=nothing)
+    d = _float(d)
     size(d, 1) == size(d, 2) || throw(ArgumentError("d must be a square dissimilarity matrix."))
     n = size(d, 1)
     n >= 2 || throw(ArgumentError("d must have at least two objects."))

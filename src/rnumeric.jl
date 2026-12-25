@@ -134,16 +134,33 @@ _r_num2str(x) = string(x)
 
 # Resolve R's `corFnc`-style argument (a name or a function) to `f(X, Y)`.
 function _assoc_function(f, options)
-    g = _cor_function(f)
-    (X, Y) -> g(X, Y; options...)
+    g = _pairwise(_cor_function(f))
+    opts = _cor_options(options)
+    (X, Y) -> g(X, Y; opts...)
 end
+# R passes use = "p" wherever it takes corOptions; `cor` and `bicor` themselves refuse missing values by default.
+_cor(X...; use="pairwise.complete.obs", options...) = cor(X...; use=use, options...)
+_bicor(X...; use="pairwise.complete.obs", options...) = bicor(X...; use=use, options...)
+_pairwise(f) = f === cor ? _cor : f === bicor ? _bicor : f
+_cor_options(o) = NamedTuple(o)
+_cor_options(o::AbstractDict) = NamedTuple(Symbol(k) => v for (k, v) in o)
+_cor_options(o::AbstractString) =
+    throw(ArgumentError("corOptions must be a NamedTuple such as (maxPOutliers=0.05,), not text."))
 _cor_function(f) = f isa Function ? f :
     f == "cor" ? cor :
     f == "bicor" ? bicor :
     throw(ArgumentError("Unrecognized correlation function \"$f\"; use \"cor\", \"bicor\" or a function."))
 
-# Levels of a label vector as R's `factor` orders and prints them: numbers by value.
-_label_levels(labels) = _r_string.(sort(unique(labels)))
+# Whether labels are numbers, whatever the element type of their array; missing ones do not count, nor do true and false.
+_numeric_labels(x) = nonmissingtype(eltype(x)) === Bool ? false : eltype(x) <: Number ||
+    (any(!ismissing, x) ? all(l -> l isa Number && !(l isa Bool), skipmissing(x)) : nonmissingtype(eltype(x)) <: Number)
+
+# Levels of a label vector as R's `factor` orders and prints them: numbers by value, missing ones left out.
+_label_levels(labels) = _r_string.(sort(unique(filter(!isnan_or_missing, labels))))
 
 _colmat(v::AbstractVector) = reshape(Float64.(v), :, 1)
 _colmat(M::AbstractMatrix) = Matrix{Float64}(M)
+
+# Input as a plain matrix of Float64, without copying if it is one.
+_float(X::Matrix{Float64}) = X
+_float(X::AbstractMatrix{<:Real}) = Matrix{Float64}(X)

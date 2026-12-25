@@ -312,7 +312,7 @@ function automaticNetworkScreening(datExpr::AbstractMatrix{<:Real}, y::AbstractV
     length(Y) == size(X, 1) || throw(ArgumentError("Number of samples in 'y' and 'datExpr' disagree."))
     ME, names, MM, MMP = _screening_modules(X, datME, moduleNames; power, networkType, detectCutHeight, minModuleSize)
     NS = networkScreening(Y, ME, X; getQValues)
-    ES = vec(cor(_colmat(Y), ME))
+    ES = vec(_cor(_colmat(Y), ME))
     a = _nn(abs.(ES))
     top = maximum(a; init=0.0)
     pv = corPvalueStudent([e > 0.9999 ? 0.9999 : abs(e) for e in ES], count(!isnan, Y))

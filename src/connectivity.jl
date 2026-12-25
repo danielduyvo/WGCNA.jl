@@ -1,7 +1,8 @@
 # Intramodular connectivity and signedKME.
 
-function intramodularConnectivity(adjMat::AbstractMatrix{Float64}, colors;
+function intramodularConnectivity(adjMat::AbstractMatrix{<:Real}, colors;
                                  scaleByMax::Bool=false)
+    adjMat = _float(adjMat)
     n = size(adjMat,1)
     size(adjMat,2)==n || throw(ArgumentError("adjMat not square"))
     length(colors)==n || throw(ArgumentError("dimension mismatch"))
@@ -56,64 +57,40 @@ function intramodularConnectivity(adjMat::AbstractMatrix{Float64}, colors;
     (kTotal=kTotal, kWithin=kWithin, kOut=kOut, kDiff=kDiff)
 end
 
-function intramodularConnectivity_fromExpr(datExpr::AbstractMatrix{Float64}, colors;
-                                          corFnc::AbstractString="cor",
-                                          corOptions::AbstractString="use = 'p'",
-                                          weights=nothing,
-                                          networkType::AbstractString="unsigned",
-                                          power::Real=if (networkType=="distance") 1 else 6 end,
-                                          scaleByMax::Bool=false,
-                                          ignoreColors=nothing,
-                                          getWholeNetworkConnectivity::Bool=true)
-    nNodes = size(datExpr,2)
-    length(colors)==nNodes || throw(ArgumentError("dimension mismatch"))
-    if ignoreColors === nothing
-        ignoreColors = isa(colors[1], Number) ? 0 : "grey"
-    end
-    colL = collect(colors)
-    levels = sort(unique(colL))
-    levels = [l for l in levels if !(l in (ignoreColors isa AbstractVector ? ignoreColors : [ignoreColors]))]
-    kWithin = fill(NaN, nNodes)
-    for lvl in levels
-        rest = [colL[i]==lvl for i in 1:nNodes]
-        cnt = sum(rest)
-        if cnt < 3
-            for i in 1:nNodes
-                if rest[i]
-                    kWithin[i] = 0.0
-                end
-            end
-        else
-            sub = datExpr[:, rest]
-            adj = adjacency(sub; type=networkType, power=power, corFnc=corFnc, maxPOutliers=1)
-            idx = findall(rest)
-            for (t,i) in enumerate(idx)
-                s = 0.0
-                for u in 1:size(adj,1)
-                    v = adj[u,t]
-                    s += isnan(v) ? 0.0 : v
-                end
-                kWithin[i] = s - 1.0
-            end
-            if scaleByMax
-                mx = maximum(kWithin[idx])
-                for i in idx
-                    kWithin[i] = kWithin[i]/mx
-                end
-            end
+"""
+    intramodularConnectivity_fromExpr(datExpr, colors; corFnc="cor", corOptions=(;), weights=nothing, distFnc=nothing,
+        networkType="unsigned", power=networkType == "distance" ? 1 : 6, scaleByMax=false, ignoreColors,
+        getWholeNetworkConnectivity=true) -> (kTotal, kWithin, kOut, kDiff)
+
+[`intramodularConnectivity`](@ref) of the network that [`adjacency`](@ref) builds from the same arguments, without
+holding all of it. Genes in `ignoreColors` (default 0 or `"grey"`) get `NaN`. Without `getWholeNetworkConnectivity`,
+which distance networks require, only `kWithin` is returned.
+"""
+function intramodularConnectivity_fromExpr(datExpr::AbstractMatrix{<:Real}, colors; corFnc="cor", corOptions=(;),
+                                           weights=nothing, distFnc=nothing, networkType::AbstractString="unsigned",
+                                           power::Real=networkType == "distance" ? 1 : 6, scaleByMax::Bool=false,
+                                           ignoreColors=_numeric_labels(colors) ? 0 : "grey",
+                                           getWholeNetworkConnectivity::Bool=true)
+    X = _float(datExpr)
+    size(X, 2) == length(colors) || throw(ArgumentError("Number of columns (genes) in 'datExpr' and length of 'colors' differ."))
+    W = _checkAndScaleWeights(weights, X; scaleByMax=false)
+    ignored = ignoreColors isa AbstractVector ? ignoreColors : [ignoreColors]
+    kWithin = fill(NaN, size(X, 2))
+    for level in setdiff(unique(colors), ignored)
+        genes = findall(==(level), colors)
+        if length(genes) < 3
+            kWithin[genes] .= 0
+            continue
         end
+        A = adjacency(X[:, genes]; type=networkType, power=power, corFnc=corFnc, corOptions=_cor_options(corOptions),
+                      distFnc=distFnc, weights=W === nothing ? nothing : W[:, genes])
+        k = _connectivity(A)
+        kWithin[genes] = scaleByMax ? k ./ maximum(k) : k
     end
-    if getWholeNetworkConnectivity
-        kTotal = softConnectivity(datExpr; corFnc=corFnc, type=networkType, power=power)
-        kOut = kTotal .- kWithin
-        if scaleByMax
-            kOut = fill(NaN, nNodes)
-        end
-        kDiff = kWithin .- kOut
-        (kTotal=kTotal, kWithin=kWithin, kOut=kOut, kDiff=kDiff)
-    else
-        kWithin
-    end
+    getWholeNetworkConnectivity || return kWithin
+    kTotal = softConnectivity(X; corFnc=corFnc, corOptions=corOptions, weights=W, type=networkType, power=power)
+    kOut = scaleByMax ? fill(NaN, length(kTotal)) : kTotal .- kWithin
+    (kTotal=kTotal, kWithin=kWithin, kOut=kOut, kDiff=kWithin .- kOut)
 end
 
 """
@@ -121,13 +98,14 @@ end
 
 Correlation of every gene with every eigengene (genes x eigengenes); `NaN` for genes seen in
 fewer than 4 samples. Weights must match their data in size and need `corFnc="cor"`.
-R ignores `MEWeights`, or fails if `exprWeights` are given as well.
+The result has no column names, so R's `outputColumnName` is not offered. R ignores `MEWeights`, or fails if `exprWeights` are given as well.
 """
-function signedKME(datExpr::AbstractMatrix{Float64}, datME::AbstractMatrix{Float64};
-                   exprWeights=nothing, MEWeights=nothing, outputColumnName::AbstractString="kME",
-                   corFnc="cor", corOptions=(;))
+function signedKME(datExpr::AbstractMatrix{<:Real}, datME::AbstractMatrix{<:Real};
+                   exprWeights=nothing, MEWeights=nothing, corFnc="cor", corOptions=(;))
+    datExpr = _float(datExpr)
+    datME = _float(datME)
     size(datME, 1) == size(datExpr, 1) || throw(ArgumentError("sample count mismatch"))
-    options = NamedTuple(corOptions)
+    options = _cor_options(corOptions)
     exprWeights === nothing || (options = merge(options, (weights_x=_checkAndScaleWeights(exprWeights, datExpr; scaleByMax=false),)))
     MEWeights === nothing || (options = merge(options, (weights_y=_checkAndScaleWeights(MEWeights, datME; scaleByMax=false),)))
     K = _assoc_function(corFnc, options)(datExpr, datME)

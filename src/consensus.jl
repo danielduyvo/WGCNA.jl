@@ -152,7 +152,7 @@ end
 # "unsigned" contains. So it never does, and neither does this.
 function _network_cor(o::NetworkOptions, x, y=nothing; weights=nothing)
     c = o.correlationOptions
-    f = _cor_function(c.corFnc)
+    f = _pairwise(_cor_function(c.corFnc))
     y === nothing && return f(x; c.corOptions...)
     weights === nothing || c.corFnc == "bicor" ? f(x, y; c.corOptions...) : f(x, y; weights_x=weights, c.corOptions...)
 end

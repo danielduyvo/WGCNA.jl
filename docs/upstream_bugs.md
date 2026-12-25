@@ -17,6 +17,9 @@ input. Intended test: `length(nd) != 2`.
 
 **Fix:** `if (inherits(x, 'try-error') || length(nd) != 2)`.
 
+Behind it is a second bug: `sm = match.arg(symmetrizeMethod)` is text but is compared with 1 and 2, so with
+only the first fix every method takes the maximum. **Fix:** compare with "average" and "min".
+
 ## 2. `softConnectivity.fromSimilarity` (`R/Functions-fromSimilarity.R`)
 
 Delegates to `softConnectivity(..., corFnc = "I", ...)`, which calls
@@ -57,7 +60,7 @@ what was meant, and Julia does what the code was for.
 | # | Where | Problem | Julia |
 |---|---|---|---|
 | 17 | `impute:::knnimp` (Fortran) | with `k` or fewer rows, unused neighbour slots hold index 0, so it reads outside `x` and averages in unrelated values (the last row's entry in the previous column) | intended: every other row is a neighbour |
-| 18 | `imputeByModule` | calls `impute.knn` with the default `k=10`, so modules of 10 genes or fewer hit 17. `moduleEigengenes` caps `k` and is safe | intended |
+| 18 | `imputeByModule` | calls `impute.knn` with the default `k=10`, so modules of 10 genes or fewer hit 17. `moduleEigengenes` caps `k`, but by all genes of the module, so 17 still happens if genes with over half their values missing leave too few | intended |
 | 19 | `corFast` | passes `quick` and `nThreads` positionally into `weights.x`, `weights.y`; always errors | intended |
 | 20 | `mtd.applyToSubset` | uses the function `nSets` where a number is needed; always errors | intended |
 | 21 | `goodGenes` | with weights, `colWeightedVars` applies the first gene's weights to every gene | same |
@@ -159,7 +162,7 @@ what was meant, and Julia does what the code was for.
 | 102 | `modulePreservation` | permuted accuracy statistics compare the reference labels with a shuffled copy of themselves, not with the test labels, so `Z.accuracy`, `Z.minusLogFisherP` and `Z.coClustering` have the wrong null distribution | same, documented |
 | 103 | `modulePreservation` | when a module exceeds `maxModuleSize`, the permuted test data are drawn from the first genes, not the ones kept | same, noted in the source |
 | 104 | `modulePreservation` | separability should use absolute eigengene correlations in unsigned networks, but tests for a network type that never occurs | same, documented |
-| 105 | `modulePreservation` | connectivities, clustering coefficients and maximum adjacency ratios add the unit diagonal and subtract it again; in small modules with small adjacencies few or no correct digits remain | no cancellation |
+| 105 | `modulePreservation` | connectivities, clustering coefficients and maximum adjacency ratios add the unit diagonal and subtract it again; in small modules with small adjacencies few or no correct digits remain, which can change Z of the adjacency ratios visibly (-5.2 for -9.5 in one test with 4 permutations). With the diagonal set to 0 instead, R agrees with Julia | no cancellation |
 | 106 | `modulePreservation` | errors if a module carries the gold label (color "gold"), if the reference has a single module, or if two sets share no genes | clear error; the other two skip that pair |
 | 107 | `modulePreservation` | interpolation leaves out the grey and gold modules only if labels are numeric | always |
 | 108 | `coClustering`, `coClustering.permutationTest` | error if the test clustering has one cluster besides the unassigned | works |
@@ -207,6 +210,10 @@ what was meant, and Julia does what the code was for.
 | 150 | `mutualInfoAdjacency` | `"shrink"` overflows integers above 46,340 samples; the information of a constant column is `NaN` | works; `NaN` too |
 | 151 | `mutualInfoAdjacency` | `"SG"` divides integers (`1/freq.size()`), so the prior weight behind the information is 0, unlike that of the entropies | same |
 | 152 | `mutualInfoAdjacency` | with `discretizeColumns=FALSE`, fractions in rows with a missing value pass the check and are cut to whole numbers | throws |
+| 153 | `softConnectivity` | the last gene is never calculated (`NA`) if the number of genes is one more than a multiple of `blockSize` | calculated |
+| 154 | `matchLabels` | the search stops one short, so the least overlapping source module is never tried, even if it overlaps significantly | same, documented |
+| 155 | `scaleFreeFitIndex`, `pickSoftThreshold` | `browser()` is called when a fit fails, which in a script runs the lines that follow as debugger input | `NaN` or an error |
+| 156 | `moduleEigengenes`, `mergeCloseModules` | a gene with a missing label is taken into every module as a gene without data, which changes the eigengenes and can change which modules merge | left out |
 
 15 to 17 belong to Bioconductor `impute`, and 148 to 152 to `infotheo`, not WGCNA. 16 affects real data: any input over
 `maxp` (1500) rows can come back with zeros in place of missing values.

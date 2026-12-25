@@ -235,8 +235,8 @@ end
         @test dist(X; metric = "maximum")[1, 2] ≈ 5
         # canberra: sum |a-b| / (|a| + |b|) over positions that differ
         @test dist(X; metric = "canberra")[1, 2] ≈ 2.0
-        # a 0-0 position contributes 0, so this is just the single 0-1 term
-        @test dist([0.0 0.0; 0.0 1.0]; metric = "canberra")[1, 2] ≈ 1.0
+        # R counts a 0-0 position as missing, so the single 0-1 term is scaled up by 2
+        @test dist([0.0 0.0; 0.0 1.0]; metric = "canberra")[1, 2] ≈ 2.0
         # binary: disagreeing positions over positions that are not 0-0
         B = [0.0 0.0 1.0; 0.0 1.0 1.0; 1.0 1.0 1.0]
         @test dist(B; metric = "binary")[1, 2] ≈ 0.5

@@ -27,8 +27,9 @@ sigmoidAdjacencyFunction(ss; mu::Real=0.8, alpha::Real=20) = @. 1 / (1 + exp(-al
 
 `abs(corFnc(datExpr[, datExpr2]))^power`.
 """
-function unsignedAdjacency(datExpr::AbstractMatrix{Float64}, datExpr2=nothing; power::Real=6, corFnc="cor", corOptions=(;))
-    C = datExpr2 === nothing ? _cor_function(corFnc)(datExpr; corOptions...) :
+function unsignedAdjacency(datExpr::AbstractMatrix{<:Real}, datExpr2=nothing; power::Real=6, corFnc="cor", corOptions=(;))
+    datExpr = _float(datExpr)
+    C = datExpr2 === nothing ? _pairwise(_cor_function(corFnc))(datExpr; _cor_options(corOptions)...) :
         _assoc_function(corFnc, corOptions)(datExpr, _colmat(datExpr2))
     abs.(C) .^ power
 end
@@ -75,9 +76,10 @@ entry of such a vector with itself is not a meaningful overlap.
 
 R fails for a single vector, and whenever the last block holds a single gene.
 """
-function vectorTOM(datExpr::AbstractMatrix{Float64}, vect::AbstractVecOrMat{<:Real}; subtract1::Bool=false,
+function vectorTOM(datExpr::AbstractMatrix{<:Real}, vect::AbstractVecOrMat{<:Real}; subtract1::Bool=false,
                    blockSize::Integer=2000, corFnc="cor", corOptions=(;), networkType::AbstractString="unsigned",
                    power::Real=6, verbose::Integer=0, indent::Integer=0)
+    datExpr = _float(datExpr)
     V = _colmat(vect)
     size(V, 1) == size(datExpr, 1) ||
         throw(ArgumentError("numbers of samples in 'vect' and 'datExpr' must be the same."))
@@ -109,9 +111,10 @@ end
 Topological overlap among the genes in `subset` (indices or a mask), with neighbours taken
 from all of `datExpr`. O(p k n + p k^2) for `k` genes in the subset.
 """
-function subsetTOM(datExpr::AbstractMatrix{Float64}, subset::AbstractVector; corFnc="cor", corOptions=(;),
+function subsetTOM(datExpr::AbstractMatrix{<:Real}, subset::AbstractVector; corFnc="cor", corOptions=(;),
                    weights=nothing, networkType::AbstractString="unsigned", power::Real=6,
                    verbose::Integer=0, indent::Integer=0)
+    datExpr = _float(datExpr)
     _check_network_type(networkType)
     sel = _nonneg_indices(subset, size(datExpr, 2), "subset")
     isempty(sel) && throw(ArgumentError("'subset' is empty."))
@@ -138,12 +141,13 @@ not, so on an unsigned network they equal `"unsigned 2"`.
 Undefined correlations (constant genes) are an error unless `replaceMissingAdjacencies`,
 which makes them adjacency 0. In R that option has no effect and the whole result is `NA`.
 """
-function TOMsimilarityFromExpr(datExpr::AbstractMatrix{Float64}; weights=nothing, corType::AbstractString="pearson",
+function TOMsimilarityFromExpr(datExpr::AbstractMatrix{<:Real}; weights=nothing, corType::AbstractString="pearson",
         networkType::AbstractString="unsigned", power::Real=6, TOMType::AbstractString="signed",
         TOMDenom::AbstractString="min", maxPOutliers::Real=1, quickCor::Real=0,
         pearsonFallback::AbstractString="individual", cosineCorrelation::Bool=false,
         replaceMissingAdjacencies::Bool=false, suppressTOMForZeroAdjacencies::Bool=false,
         suppressNegativeTOM::Bool=false, nThreads::Integer=0, verbose::Integer=0, indent::Integer=0)
+    datExpr = _float(datExpr)
     o = _tom_options(; corType, networkType, TOMType, TOMDenom, maxPOutliers, quickCor, pearsonFallback, cosineCorrelation,
                      replaceMissingAdjacencies, suppressTOMForZeroAdjacencies, suppressNegativeTOM)
     1 <= power <= 30 || throw(ArgumentError("power must be between 1 and 30."))
@@ -168,8 +172,8 @@ function _tom_from_expr(datExpr, W, power, o; nThreads=0, verbose=0, indent=0)
     (; corType, networkType, TOMType, quickCor) = o
     verbose > 0 && println("  "^indent, "TOM calculation: adjacency..")
     C = corType == "pearson" ?
-        cor(datExpr; weights_x=W, quick=quickCor, cosine=o.cosineCorrelation, nThreads=nThreads) :
-        bicor(datExpr; maxPOutliers=o.maxPOutliers, quick=quickCor, pearsonFallback=o.pearsonFallback,
+        _cor(datExpr; weights_x=W, quick=quickCor, cosine=o.cosineCorrelation, nThreads=nThreads) :
+        _bicor(datExpr; maxPOutliers=o.maxPOutliers, quick=quickCor, pearsonFallback=o.pearsonFallback,
               cosine=o.cosineCorrelation, nThreads=nThreads)
     if any(isnan, C)
         o.replaceMissingAdjacencies || throw(ArgumentError(
@@ -241,10 +245,11 @@ Sum of each gene's `nNeighbors` strongest adjacencies. With more than `nLinks` g
 `sampleLinks=true`, neighbours are sought among `nLinks` random genes chosen with `setSeed`
 (`nothing` for a different choice every time).
 """
-function nearestNeighborConnectivity(datExpr::AbstractMatrix{Float64}; nNeighbors::Integer=50, power::Real=6,
+function nearestNeighborConnectivity(datExpr::AbstractMatrix{<:Real}; nNeighbors::Integer=50, power::Real=6,
         type::AbstractString="unsigned", corFnc="cor", corOptions=(;), blockSize::Integer=1000,
         sampleLinks::Union{Nothing,Bool}=nothing, nLinks::Integer=5000, setSeed::Union{Nothing,Integer}=38457,
         verbose::Integer=0, indent::Integer=0)
+    datExpr = _float(datExpr)
     pool = _neighbor_pool(datExpr, sampleLinks, nLinks, setSeed)
     _nearest_connectivity(datExpr, pool, nNeighbors, power, type, _assoc_function(corFnc, corOptions), blockSize)
 end

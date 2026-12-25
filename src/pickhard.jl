@@ -37,7 +37,7 @@ function pickHardThreshold(data::AbstractMatrix{<:Real}; dataIsExpr::Bool=true,
         if moreNetworkConcepts
             fit[i, 9:11] = [sum(k) / (nGenes * (nGenes - 1)),
                             nGenes * (maximum(k) - mean(k)) / ((nGenes - 1) * (nGenes - 2)),
-                            sqrt(nGenes * sum(abs2, k) / sum(k)^2 - 1)]
+                            sqrt(max(nGenes * sum(abs2, k) / sum(k)^2 - 1, 0))]
         end
     end
     best = findfirst(>(RsquaredCut), fit[:, 3])

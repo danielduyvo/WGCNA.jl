@@ -15,7 +15,7 @@ TOMsimilarity	TOMsimilarity	ported
 TOMsimilarityFromExpr	TOMsimilarityFromExpr	ported
 TrueTrait	TrueTrait	ported
 WGCNAnThreads	WGCNAnThreads	ported
-accuracyMeasures	accuracyMeasures	todo
+accuracyMeasures	accuracyMeasures	ported
 addBlockToBlockwiseData	addBlockToBlockwiseData	ported
 addErrorBars	addErrorBars	todo
 addGrid	addGrid	todo
@@ -58,8 +58,8 @@ checkSimilarity	checkSimilarity	ported
 chooseOneHubInEachModule	chooseOneHubInEachModule	ported
 chooseTopHubInEachModule	chooseTopHubInEachModule	ported
 clusterCoef	clusterCoef	ported
-coClustering	coClustering	todo
-coClustering.permutationTest	coClustering_permutationTest	todo
+coClustering	coClustering	ported
+coClustering.permutationTest	coClustering_permutationTest	ported
 colQuantileC	colQuantileC	ported
 collapseRows	collapseRows	ported
 collapseRowsUsingKME	collapseRowsUsingKME	ported
@@ -83,7 +83,7 @@ corFast	corFast	ported
 corPredictionSuccess	corPredictionSuccess	todo
 corPvalueFisher	corPvalueFisher	ported
 corPvalueStudent	corPvalueStudent	ported
-correlationPreservation	correlationPreservation	todo
+correlationPreservation	correlationPreservation	ported
 coxRegressionResiduals	coxRegressionResiduals	todo
 cutreeStatic	cutreeStatic	ported
 cutreeStaticColor	cutreeStaticColor	ported
@@ -141,7 +141,7 @@ moduleColor.getMEprefix	moduleColor_getMEprefix	ported
 moduleEigengenes	moduleEigengenes	ported
 moduleMergeUsingKME	moduleMergeUsingKME	ported
 moduleNumber	moduleNumber	ported
-modulePreservation	modulePreservation	todo
+modulePreservation	modulePreservation	ported
 mtd.apply	mtd_apply	ported
 mtd.applyToSubset	mtd_applyToSubset	ported
 mtd.branchEigengeneDissim	mtd_branchEigengeneDissim	ported
@@ -209,7 +209,7 @@ pquantile.fromList	pquantile_fromList	ported
 prepComma	prepComma	ported
 prependZeros	prependZeros	ported
 prependZeros.int	prependZeros_int	ported
-preservationNetworkConnectivity	preservationNetworkConnectivity	todo
+preservationNetworkConnectivity	preservationNetworkConnectivity	ported
 projectiveKMeans	projectiveKMeans	ported
 propVarExplained	propVarExplained	ported
 proportionsInAdmixture	proportionsInAdmixture	todo
@@ -217,7 +217,7 @@ pruneAndMergeConsensusModules	pruneAndMergeConsensusModules	ported
 pruneConsensusModules	pruneConsensusModules	ported
 qvalue	qvalue	ported
 qvalue.restricted	qvalue_restricted	ported
-randIndex	randIndex	todo
+randIndex	randIndex	ported
 rankPvalue	rankPvalue	ported
 recutBlockwiseTrees	recutBlockwiseTrees	ported
 recutConsensusTrees	recutConsensusTrees	ported
@@ -236,7 +236,7 @@ scaleFreeFitIndex	scaleFreeFitIndex	ported
 scaleFreePlot	scaleFreePlot	todo
 selectBranch	selectBranch	ported
 selectFewestConsensusMissing	selectFewestConsensusMissing	ported
-setCorrelationPreservation	setCorrelationPreservation	todo
+setCorrelationPreservation	setCorrelationPreservation	ported
 shortenStrings	shortenStrings	ported
 sigmoidAdjacencyFunction	sigmoidAdjacencyFunction	ported
 signedKME	signedKME	ported

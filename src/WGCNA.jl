@@ -84,6 +84,9 @@ export blockwiseConsensusModules, recutConsensusTrees, hierarchicalConsensusModu
 export consensusKME, hierarchicalConsensusKME, rankPvalue, qvalue_restricted, consensusRepresentatives,
        selectFewestConsensusMissing
 
+export modulePreservation, coClustering, coClustering_permutationTest, randIndex, accuracyMeasures
+export correlationPreservation, setCorrelationPreservation, preservationNetworkConnectivity
+
 import LinearAlgebra
 import Mmap
 import Serialization
@@ -93,7 +96,7 @@ import Statistics: mean, cov, median, var
 import Printf
 import Printf: @sprintf
 import Random: Xoshiro
-import SpecialFunctions: beta_inc, gamma_inc, erfc
+import SpecialFunctions: beta_inc, gamma_inc, erfc, logerfc
 
 include("rng.jl")
 include("rrandom.jl")
@@ -147,6 +150,8 @@ include("blockwise.jl")
 include("consensus.jl")
 include("consensusmodules.jl")
 include("consensuskme.jl")
+include("preservation.jl")
+include("clustercomparison.jl")
 
 # Compile the main workflow with the package, so that its first call in a session is quicker.
 let X = [sin(i * j) + sin(i * (j % 5)) for i in 1:16, j in 1:60]

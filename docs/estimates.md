@@ -507,6 +507,28 @@ Peak memory: 1.35 GB for `blockwiseConsensusModules`, against 1.84 GB in R. The 
 take 4 k m^2 bytes, 0.19 GB here, and `useDiskCache` moves them to disk. Full quantile
 normalization sorts every set and is the one step worth more work: 6 s of the 8.6 s.
 
+### Phase 5 (2026-12-25, Apple M1)
+
+`modulePreservation`, two sets of 60 samples, 4000 genes in 21 groups of 190. Estimate, written
+before the code: for each permutation the two permuted sets need sum(k^2) n multiply-adds, 2 x
+4.5e7 (about 4 ms), as many adjacencies (3 ms) and 44 leading eigenvectors (4 ms), so 12 ms, or
+1.2 s for 100 permutations on one thread. The reference side is calculated only once.
+
+| Operation | Cost | R (s) | Julia, 1 thread (s) | Julia, 4 threads (s) |
+|---|---|---|---|---|
+| expression, 100 permutations | O(nPerm n sum(k^2)) | 128 | 3.23 | 1.36 |
+| adjacencies, 100 permutations | O(nPerm (sum(k^3) + p^2)) | 1116 | | 4.8 |
+| `preservationNetworkConnectivity`, 3 sets, 3000 genes | O(p^2 (n + pairs)) | 7.27 | | 0.40 |
+| `coClustering_permutationTest`, 4000 genes, 10 permutations | O(nPerm p modules^2) | 0.19 | | 0.017 |
+
+R's times for `modulePreservation` are extrapolated from the cost per permutation (1.27 s, and
+11.2 s for adjacencies, where R had to be patched to run at all). Z scores agree to the 6 digits
+printed. The estimate was 2.7 times too low: it left out copying columns and checking for missing values.
+Adjacency input first took 51.8 s: a full singular value decomposition of each module, and
+means between modules read in permuted order. Now a Cholesky factorization shows that the
+eigenvalues sum to the trace, and Lanczos iteration gives the leading vector. Peak memory was
+1.3 GB in Julia, compilation included; R's was not measured.
+
 ### Mutation testing
 
 26 mutations to the discrete and tie rules of the Phase 0 functions (tie order, strict
@@ -537,6 +559,12 @@ data, ties for the highest rank and between representatives, small modules that 
 cases were added and all eight are now caught. One showed that a constant had no effect, since
 removed. The other two have no reachable effect.
 
+Phase 5: 72 mutations at first, 56 caught and one not applied. Of the 15 others, three concerned redundant code, since
+simplified; eleven exposed gaps (genes with fewer than four values, constant genes, adjacencies of 0,
+the sizes of artificial modules, q-values of 0), for which cases were added and which are now
+caught; and one, a floor for means before taking logs, is out of reach of real input. A second round
+on the reworked code, 6 mutations, was caught in full.
+
 ## Scaling notes for later milestones (estimates, not yet measured)
 
 | Operation | Complexity | Note |
@@ -551,7 +579,7 @@ removed. The other two have no reachable effect.
 | ~~`cutreeHybrid`~~ | ~~O(p log p) + PAM O(p^2)~~ -> **O(p^2)** | **measured M4**; ~6x R, quadratic |
 | `moduleEigengenes` | O(sum n*k^2) over module sizes k | M5 next; predict BLAS-3 share and small-k overhead |
 | ~~`blockwiseModules`~~ | ~~blocks keep peak memory O(block^2)~~ | **measured in Phase 3** |
-| `modulePreservation` | O(nPerm * p^2 * n) | the real cost driver |
+| ~~`modulePreservation`~~ | ~~O(nPerm * p^2 * n)~~ -> **O(nPerm * n * sum(k^2))** | **measured in Phase 5** |
 
 These are recorded now so the later milestones can be budgeted against a
 predicted cost and validated once implemented.

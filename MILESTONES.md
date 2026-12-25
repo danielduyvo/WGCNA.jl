@@ -40,7 +40,7 @@ acceptance; "same output, sooner" is.
 - **Julia-native.** Scoped RNG helpers, explicit complexity notes, Makie.jl for
   plots, and no reliance on R-4.4-only syntax such as `%||%`.
 
-## Current status (2026-12-24, Phases 0 to 4 complete)
+## Current status (2026-12-25, Phases 0 to 5 complete)
 
 WGCNA 1.74 exports **274 functions**. `test/api.tsv` lists each with its state, and
 `test/structure.jl` fails when a state stops matching the package, so these counts
@@ -48,11 +48,11 @@ come from a check. Update the manifest in the same change that ports a function.
 
 | State | Count | Meaning |
 |---|---|---|
-| ported | 201 | defined and exported; argument gaps are listed below |
+| ported | 209 | defined and exported; argument gaps are listed below |
 | throws | 0 | defined but not implemented |
-| todo | 73 | no Julia definition |
+| todo | 65 | no Julia definition |
 
-The suite has 15,491 checks in three groups (see "Verification commands").
+The suite has 17,185 checks in three groups (see "Verification commands").
 
 | Milestone | Scope | Status |
 |---|---|---|
@@ -69,6 +69,7 @@ The suite has 15,491 checks in three groups (see "Verification commands").
 | Phase 2 | simulators, network variants, module merging, branch splits | done, gated against R |
 | Phase 3 | blockwise modules, projective k-means, blockwise data | done, gated against R |
 | Phase 4 | consensus overlaps, consensus and hierarchical modules, kME, representatives | done, gated against R |
+| Phase 5 | module preservation, co-clustering, accuracy, preservation of eigengene networks | done, gated against R |
 
 ### What Phase 0 repaired
 
@@ -107,6 +108,8 @@ Phase 3 found two more:
 
 Phase 4 found one: `corAndPvalue` crashed if some pair had fewer than two complete samples. It
 now gives `NaN`, as R does.
+
+Phase 5 found one: `signedKME` accepted `exprWeights` and `MEWeights` without using them.
 
 Correction to the previous revision: it faulted `selectBranch` and `swapTwoBranches` for
 failing on unlabelled trees. R refuses those too. The real defect was on labelled trees.
@@ -444,14 +447,22 @@ needs them. What later phases need:
   reassignment only for thresholds above 1. R's hierarchical functions do not split genes into
   blocks repeatably, so the generator gives them blocks.
 
-### Phase 5 — preservation and comparison
+### Phase 5 — preservation and comparison (done 2026-12-25)
 
-- `modulePreservation` (890 lines, 18 functions in its file),
-  `coClustering`, `coClustering.permutationTest`, `randIndex`,
-  `accuracyMeasures`, `correlationPreservation`, `setCorrelationPreservation`,
-  `preservationNetworkConnectivity`.
+8 functions, in `src/preservation.jl` (`modulePreservation`) and `src/clustercomparison.jl`
+(the rest). `signedKME` now applies `exprWeights` and `MEWeights`, which it used to accept and ignore.
+Its `corOptions` is a NamedTuple, as elsewhere. What later phases need:
 
-Permutations dominate the cost, O(nPerm * p^2 * n). Write the estimate first.
+- **Random draws come first.** `_draw` takes all random numbers of a permutation in R's order,
+  and the calculations then run in parallel. This suits any permutation test ported later.
+- **R's rounding.** R adds the unit diagonal to connectivities and subtracts it again, which
+  leaves few correct digits in small modules. Julia does not, and the generator patches the
+  same formulas in R so that the comparison can be strict. Correlations over one or two
+  genes are rounding noise in R; tests mask them.
+- **Patched R.** Adjacency input and interpolation always fail in R 1.74. The generator repairs
+  the failing lines; call the patched functions through the namespace, not the attached package.
+- **Tables** come back as `(modules, names, data)` with R's column names.
+- **Not ported:** the interpolation plots, which belong to Phase 7.
 
 ### Phase 6 — screening and numeric tail
 

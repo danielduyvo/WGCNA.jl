@@ -116,30 +116,23 @@ function intramodularConnectivity_fromExpr(datExpr::AbstractMatrix{Float64}, col
     end
 end
 
+"""
+    signedKME(datExpr, datME; exprWeights=nothing, MEWeights=nothing, corFnc="cor", corOptions=(;)) -> Matrix
+
+Correlation of every gene with every eigengene (genes x eigengenes); `NaN` for genes seen in
+fewer than 4 samples. Weights must match their data in size and need `corFnc="cor"`.
+R ignores `MEWeights`, or fails if `exprWeights` are given as well.
+"""
 function signedKME(datExpr::AbstractMatrix{Float64}, datME::AbstractMatrix{Float64};
-                   exprWeights=nothing, MEWeights=nothing,
-                   outputColumnName::AbstractString="kME",
-                   corFnc::AbstractString="cor",
-                   corOptions::AbstractString="use = 'p'")
-    size(datME,1)==size(datExpr,1) || throw(ArgumentError("sample count mismatch"))
-    nGenes = size(datExpr,2)
-    nMods = size(datME,2)
-    # compute correlation matrix nGenes x nMods
-    if corFnc == "cor"
-        C = _crosscor_pearson(datExpr, datME)
-    elseif corFnc == "bicor"
-        C = _crosscor_bicor(datExpr, datME)
-    else
-        throw(ArgumentError("unrecognized corFnc"))
+                   exprWeights=nothing, MEWeights=nothing, outputColumnName::AbstractString="kME",
+                   corFnc="cor", corOptions=(;))
+    size(datME, 1) == size(datExpr, 1) || throw(ArgumentError("sample count mismatch"))
+    options = NamedTuple(corOptions)
+    exprWeights === nothing || (options = merge(options, (weights_x=_checkAndScaleWeights(exprWeights, datExpr; scaleByMax=false),)))
+    MEWeights === nothing || (options = merge(options, (weights_y=_checkAndScaleWeights(MEWeights, datME; scaleByMax=false),)))
+    K = _assoc_function(corFnc, options)(datExpr, datME)
+    for j in axes(datExpr, 2)
+        count(!isnan, view(datExpr, :, j)) < _MIN_N && (K[j, :] .= NaN)
     end
-    # NA out genes with too few present? R: no.presentdatExpr < ..minNSamples (4) -> NA
-    minNSamples = 4
-    out = Matrix{Float64}(copy(C))
-    for j in 1:nGenes
-        np = sum(.!isnan.(datExpr[:,j]))
-        if np < minNSamples
-            out[j,:] .= NaN
-        end
-    end
-    out
+    K
 end

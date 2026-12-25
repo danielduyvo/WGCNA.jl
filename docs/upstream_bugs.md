@@ -153,6 +153,21 @@ what was meant, and Julia does what the code was for.
 | 96 | `consensusRepresentatives` | `varSelected` holds column names, not a logical vector | logical, as documented |
 | 97 | `selectFewestConsensusMissing` | columns without a group are kept or not depending on how they lack one, and always kept if no data are missing | never kept |
 | 98 | `selectFewestConsensusMissing`, `consensusRepresentatives` | errors if `colID` names a column that is not in the data | ignored |
+| 99 | `modulePreservation` | `dataIsExpr=FALSE` errors ("object 'weightsRef' not found") unless some module exceeds `maxModuleSize` | works |
+| 100 | `modulePreservation` | `useInterpolation=TRUE` errors whenever interpolation is needed: undefined `adjacency1`, then `apply` on a vector | works |
+| 101 | `modulePreservation` | with `multiWeights` and genes without a label, weights go to the wrong genes, silently | intended |
+| 102 | `modulePreservation` | permuted accuracy statistics compare the reference labels with a shuffled copy of themselves, not with the test labels, so `Z.accuracy`, `Z.minusLogFisherP` and `Z.coClustering` have the wrong null distribution | same, documented |
+| 103 | `modulePreservation` | when a module exceeds `maxModuleSize`, the permuted test data are drawn from the first genes, not the ones kept | same, noted in the source |
+| 104 | `modulePreservation` | separability should use absolute eigengene correlations in unsigned networks, but tests for a network type that never occurs | same, documented |
+| 105 | `modulePreservation` | connectivities, clustering coefficients and maximum adjacency ratios add the unit diagonal and subtract it again; in small modules with small adjacencies few or no correct digits remain | no cancellation |
+| 106 | `modulePreservation` | errors if a module carries the gold label (color "gold"), if the reference has a single module, or if two sets share no genes | clear error; the other two skip that pair |
+| 107 | `modulePreservation` | interpolation leaves out the grey and gold modules only if labels are numeric | always |
+| 108 | `coClustering`, `coClustering.permutationTest` | error if the test clustering has one cluster besides the unassigned | works |
+| 109 | `accuracyMeasures` | "MedianAbsoluteError" is the median squared error; rows of a table are taken to be in the order of its columns, whatever their names | same, documented |
+| 110 | `preservationNetworkConnectivity` | errors if the last block has one gene | works |
+| 111 | `preservationNetworkConnectivity` | hyperbolic measures are missing for a gene with an adjacency of 0 in both sets, so for practically all genes of signed hybrid networks | same, documented |
+| 112 | `signedKME` | `MEWeights` are ignored, or an error if `exprWeights` are given too | used |
+| 113 | `cor`, `bicor` | a constant column gives `NA`, 0 or noise near 1e-9, depending on how the mean of the repeated value rounds (0.1 four times: 0; twenty times: `NA`) | same quirk, but not always for the same columns |
 
 15 to 17 belong to Bioconductor `impute`, not WGCNA. 16 affects real data: any input over
 `maxp` (1500) rows can come back with zeros in place of missing values.

@@ -40,7 +40,7 @@ acceptance; "same output, sooner" is.
 - **Julia-native.** Scoped RNG helpers, explicit complexity notes, Makie.jl for
   plots, and no reliance on R-4.4-only syntax such as `%||%`.
 
-## Current status (2026-12-25, Phases 0 to 6 complete, except two functions)
+## Current status (2026-12-25, Phases 0 to 7 complete, except two functions)
 
 WGCNA 1.74 exports **274 functions**. `test/api.tsv` lists each with its state, and
 `test/structure.jl` fails when a state stops matching the package, so these counts
@@ -48,11 +48,11 @@ come from a check. Update the manifest in the same change that ports a function.
 
 | State | Count | Meaning |
 |---|---|---|
-| ported | 238 | defined and exported; argument gaps are listed below |
+| ported | 272 | defined and exported; argument gaps are listed below |
 | throws | 0 | defined but not implemented |
-| todo | 36 | no Julia definition |
+| todo | 2 | `mutualInfoAdjacency`, `AFcorMI` |
 
-The suite has 18,911 checks in three groups (see "Verification commands").
+The suite has 19,309 checks in three groups (see "Verification commands").
 
 | Milestone | Scope | Status |
 |---|---|---|
@@ -71,6 +71,7 @@ The suite has 18,911 checks in three groups (see "Verification commands").
 | Phase 4 | consensus overlaps, consensus and hierarchical modules, kME, representatives | done, gated against R |
 | Phase 5 | module preservation, co-clustering, accuracy, preservation of eigengene networks | done, gated against R |
 | Phase 6 | trait screening, meta-analysis, network concepts, regression adjacencies, admixture, categorical data, gene lists | done, gated against R; `mutualInfoAdjacency` and `AFcorMI` left |
+| Phase 7 | plotting | done, drawings gated against R's PDFs; Makie renders them |
 
 ### What Phase 0 repaired
 
@@ -463,7 +464,7 @@ Its `corOptions` is a NamedTuple, as elsewhere. What later phases need:
 - **Patched R.** Adjacency input and interpolation always fail in R 1.74. The generator repairs
   the failing lines; call the patched functions through the namespace, not the attached package.
 - **Tables** come back as `(modules, names, data)` with R's column names.
-- **Not ported:** the interpolation plots, which belong to Phase 7.
+- The interpolation plots came with Phase 7 (`interpolationPlots`).
 
 ### Phase 6 — screening and numeric tail (done 2026-12-25)
 
@@ -481,22 +482,25 @@ phases need:
 - **`GOenrichmentAnalysis`** only raises upstream's error, as in R.
 - **Rounding.** R's results for two samples or constant genes are rounding noise; tests mask them.
 
-### Phase 7 — plotting (Makie)
+### Phase 7 — plotting (done 2026-12-25)
 
-Use a package extension, so the core does not depend on Makie. Test the computed
-data (colors, positions, labels), not pixels.
+34 functions, in `src/colors.jl` and `src/plots.jl`, on top of `src/graphics.jl`.
 
-- Colors and labels, gated normally: `numbers2colors`, `formatLabels`,
-  `greenBlackRed`, `greenWhiteRed`, `redWhiteGreen`, `blueWhiteRed`,
-  `displayColors`.
-- Trees and heatmaps: `plotDendroAndColors`, `plotColorUnderTree`,
-  `plotOrderedColors`, `plotClusterTreeSamples`, `TOMplot`,
-  `plotNetworkHeatmap`, `labeledHeatmap`, `labeledHeatmap.multiPage`,
-  `labeledBarplot`, `plotEigengeneNetworks`, `plotMEpairs`, `plotCor`, `plotMat`.
-- Statistics plots: `scaleFreePlot`, `plotModuleSignificance`,
-  `verboseScatterplot`, `verboseBoxplot`, `verboseBarplot`, `verboseIplot`,
-  `stratifiedBarplot`, `plotMultiHist`, `kMEcomparisonScatterplot`,
-  `labelPoints`, `addErrorBars`, `addGrid`, `addGuideLines`, `sizeGrWindow`.
+- **Design.** The package computes the drawing itself: a `WGCNAPlot` holds pages of lines, rectangles, text and so on,
+  in points, placed by the rules of R's base graphics. `ext/WGCNAMakieExt.jl` only paints it, once a Makie backend is
+  loaded: `savePlot(file, p)`, `plotFigure(p; page)`, or display as PNG or SVG. The core does not depend on Makie.
+- **Use.** Every function takes `canvas` (a new one by default) and returns it, with R's return value in `.value`.
+  `WGCNAPlot(width, height; mfrow, mar, cex)` replaces `pdf()` and `par()`.
+- **Oracle.** `generate_plots.R` lets R draw into an uncompressed PDF and reads back each item. `compare_plots.jl`
+  wants the same items at the same place, within 0.015 points, with the same colors, line styles, text and clipping. Not
+  compared: the order of drawing, and shapes drawn twice or without length.
+- **Rendering** is checked by `test/render.jl`, which needs CairoMakie and so is not part of `Pkg.test()`.
+- **Limits.** Text metrics are Helvetica's, for Latin-1 characters. Not all graphical parameters of R's `...` are
+  taken; the docstrings list those that are.
+- **Data.** `data/rcolors.tsv` (R's color names) and `data/helvetica.tsv` (character sizes) were written from R.
+- `interpolationPlots` draws the fit behind `modulePreservation(...; useInterpolation=true)`. R never reaches its version.
+- A fix outside plotting: `R_pretty` counted one interval too many for odd counts, and `rgcolors_func` rounded halves
+  to even.
 
 ### Open questions for the user
 

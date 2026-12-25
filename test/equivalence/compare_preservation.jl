@@ -166,13 +166,27 @@ end
         @test vec(sum(big[1].data; dims=1))[1:50] ≈ vec(I["big"])
         bm = Int.(vec(I["bm"]))
         for nt in ("unsigned", "signed", "signed hybrid")
-            check("interp $nt", mp(big, [bm, bm]; useInterpolation=true, networkType=nt, maxModuleSize=150, nPermutations=5))
+            r = check("interp $nt", mp(big, [bm, bm]; useInterpolation=true, networkType=nt, maxModuleSize=150, nPermutations=5))
+            nt == "unsigned" || continue
+            # Plots of the fit, which R never reaches: two for each statistic, of its values by module size and of the fit.
+            p = interpolationPlots(r; setNames=["A", "B"])
+            Q = r.permutationDetails.permutedStatistics[1][2]
+            rows = findall(m -> something(tryparse(Int, m), 0) > 0, Q.modules)
+            dots(page, shift) = [q for q in page if q.kind == :point && (q.x[1] > p.width / 2) == shift]
+            spread(v) = (v .- minimum(v)) ./ (maximum(v) - minimum(v))
+            @test length(p.pages) > 10 && all(g -> length(dots(g, false)) == length(dots(g, true)) == length(rows), p.pages)
+            @test spread([q.x[1] for q in dots(p.pages[1], false)]) ≈ spread(log.(Q.moduleSizes[rows]))
+            @test spread([q.y[1] for q in dots(p.pages[1], false)]) ≈ spread([(WGCNA._LOG_MEAN[1] ? log : identity)(sum(Q.regStats[k, 1, :]) / 5) for k in rows])
+            curve = only(q for q in p.pages[1] if q.kind == :lines && q.col == "#FF0000")
+            @test spread(curve.y) ≈ spread([q.y[1] for q in dots(p.pages[1], true)][sortperm(Q.moduleSizes[rows])])
+            @test any(q -> q.kind == :text && occursin("A vs B", q.label), p.pages[1])
         end
         tiny = copy(bm)
         tiny[findall(==(7), tiny)[3:end]] .= 1
         check("interptiny", mp(big, [tiny, nothing]; useInterpolation=true, maxModuleSize=150, nPermutations=3))
         r = check("five", mp(big, [bm .% 5, nothing]; useInterpolation=true, maxModuleSize=150, nPermutations=2))
         @test !any(r.permutationDetails.interpolationUsed)
+        @test_throws ArgumentError interpolationPlots(r)
         bigAdj = MultiData([DataSet(adjacency(big[s].data; power=2); colnames=ids) for s in 1:2])
         check("interpadj", mp(bigAdj, [bm, bm]; useInterpolation=true, dataIsExpr=false, maxModuleSize=150, nPermutations=4, calculateClusterCoeff=true))
         for g in 1:120

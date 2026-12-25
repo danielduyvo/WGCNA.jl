@@ -74,7 +74,7 @@ function R_pretty(lo::Float64, up::Float64, ndiv::Int, min_n::Int,
     while !isfinite(nu*unit)
         nu -= 1
     end
-    k = round(Int, 0.5 + nu - ns)
+    k = trunc(Int, 0.5 + nu - ns)
     if k < min_n
         kk = min_n - k
         if lo_ == 0.0 && ns == 0.0 && up_ != 0.0

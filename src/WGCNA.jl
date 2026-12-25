@@ -95,6 +95,12 @@ export Factor, binarizeCategoricalVariable, binarizeCategoricalColumns, binarize
        binarizeCategoricalColumns_forPlots, binarizeCategoricalColumns_pairwise, convertNumericColumnsToNumeric,
        factorizeNonNumericColumns
 export userListEnrichment, returnGeneSetsAsList, GOenrichmentAnalysis
+export WGCNAPlot, plotFigure, savePlot, sizeGrWindow, displayColors, addErrorBars, addGrid, addGuideLines, labelPoints, formatLabels
+export numbers2colors, greenBlackRed, greenWhiteRed, redWhiteGreen, blueWhiteRed
+export plotDendroAndColors, plotColorUnderTree, plotOrderedColors, plotClusterTreeSamples, TOMplot, plotNetworkHeatmap, labeledHeatmap,
+       labeledHeatmap_multiPage, labeledBarplot, plotEigengeneNetworks, plotMEpairs, plotCor, plotMat
+export scaleFreePlot, plotModuleSignificance, verboseScatterplot, verboseBoxplot, verboseBarplot, verboseIplot, stratifiedBarplot,
+       plotMultiHist, kMEcomparisonScatterplot, interpolationPlots
 
 import LinearAlgebra
 import Mmap
@@ -105,7 +111,7 @@ import Statistics: mean, cov, median, var
 import Printf
 import Printf: @sprintf
 import Random: Xoshiro
-import SpecialFunctions: beta_inc, gamma_inc, erfc, logerfc
+import SpecialFunctions: beta_inc, gamma_inc, erfc, logerfc, logfactorial
 
 include("rng.jl")
 include("rrandom.jl")
@@ -146,6 +152,8 @@ include("moduleorder.jl")
 include("consensusme.jl")
 include("branchsplit.jl")
 include("rgcolors.jl")
+include("graphics.jl")
+include("colors.jl")
 include("matchlabels.jl")
 include("crosscor.jl")
 include("connectivity.jl")
@@ -168,6 +176,7 @@ include("networkconcepts.jl")
 include("regressionadjacency.jl")
 include("admixture.jl")
 include("genesets.jl")
+include("plots.jl")
 
 # Compile the main workflow with the package, so that its first call in a session is quicker.
 let X = [sin(i * j) + sin(i * (j % 5)) for i in 1:16, j in 1:60]

@@ -529,6 +529,25 @@ means between modules read in permuted order. Now a Cholesky factorization shows
 eigenvalues sum to the trace, and Lanczos iteration gives the leading vector. Peak memory was
 1.3 GB in Julia, compilation included; R's was not measured.
 
+### Phase 7 (2026-12-25, Apple M1): plotting
+
+Estimates were written before any measurement. Julia computes a drawing but does not render it; R writes a PDF
+while it draws, so only `numbers2colors` compares like with like. Best of three, after compilation in Julia.
+Scripts: `test/benchmark/bench_plots.R` and `.jl`.
+
+| Operation | Size | Work | Julia estimate | Julia (s) | R estimate | R (s) |
+|---|---|---|---|---|---|---|
+| `numbers2colors` | 10,000 x 100 | 10^6 lookups, ~10 ns each | 0.015 | 0.014 | 0.3 | 0.080 |
+| `labelPoints` | 500 points | 2.5x10^5 pairs, ~15 ns each | 0.005 | 0.007 | 0.1 | 0.32 |
+| `plotDendroAndColors` | 5,000 genes, 3 rows | 5,000 lines, 15,000 cells | 0.005 | 0.005 | 0.3 | 0.11 |
+| `TOMplot` | 1,000 genes | 10^6 cells, 2,000 lines | 0.015 | 0.010 | 1.5 | 1.18 |
+
+The first measurement was 0.39 s for `numbers2colors` (slower than R) and 0.33 s for `TOMplot`: variables captured
+by closures had lost their types. The estimates showed that something was wrong.
+
+Mutation check: 45 single faults in `graphics.jl`, `colors.jl` and `plots.jl`. Eight survived at first and led to more
+cases (tree heights, constant axes, labels at the lower edge, legend steps and limits, one eigengene); now all 45 are caught.
+
 ### Phase 6 (2026-12-25, Apple M1)
 
 No estimate was written before these were measured, so there is no prediction to compare with. The

@@ -188,6 +188,20 @@ what was meant, and Julia does what the code was for.
 | 131 | `binarizeCategoricalVariable` | fails for one level with both kinds of indicator (subscript), and if no level is left while the first is dropped (negative `ncol`) | work |
 | 132 | `convertNumericColumnsToNumeric` | `naStrings` is ignored | used |
 | 133 | `userListEnrichment` | fails if no gene is in any list | empty result |
+| 134 | `addGuideLines` | with more lines than leaves (the default is 50 lines), index 0 is dropped, so heights go to the wrong lines; `lty` is ignored | right heights; `lty` used |
+| 135 | `formatLabels` | empty labels are dropped, so the result is shorter than the input; `capitalMultiplier` is ignored | kept; ignored too |
+| 136 | `labeledHeatmap` | `ySymbols` on the right are placed at the left edge, and `xSymbols` at the top on the colors | placed outside |
+| 137 | `labeledHeatmap` | with `showRows`, `bg.lab.y` colors the wrong rows; with `xLabelsAngle=0`, `bg.lab.x` divides by `tan(0)` and nothing is filled | right rows; filled |
+| 138 | `labeledHeatmap` | a `verticalSeparator.x` of 0 shifts the color, type, width and extent of the other separators by one line | own style each |
+| 139 | `plotOrderedColors`, `plotDendroAndColors` | a missing `rowText` hides the start of the next run of labels, which moves a label to a shorter run | longest run |
+| 140 | `plotClusterTreeSamples` | `dendroLabels` is ignored when `y` is given | used |
+| 141 | `plotEigengeneNetworks` | with `excludeGrey=FALSE`, the filter of modules is also applied to the samples of the trees, so with k eigengenes about every k-th sample is left out | all samples |
+| 142 | `plotEigengeneNetworks` | `printPreservation` shows 0.05 as ".5" | ".05" |
+| 143 | `verboseBarplot` | with `horiz=TRUE`, the limits, zero line and points go to the wrong axis | same plot, turned |
+| 144 | `verboseBoxplot` | fails with one group, and with `addScatterplot` if a value is missing | works |
+| 145 | `plotMEpairs` | fails if a value is missing | works |
+| 146 | `kMEcomparisonScatterplot` | returns 0 on wrong input, and always writes a file | throws; writes if `fileName` is given |
+| 147 | `labelPoints` | the vertical reach of label i uses the height of the other label, which matters for labels of several lines | same |
 
 15 to 17 belong to Bioconductor `impute`, not WGCNA. 16 affects real data: any input over
 `maxp` (1500) rows can come back with zeros in place of missing values.

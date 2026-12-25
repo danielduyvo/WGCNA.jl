@@ -135,6 +135,9 @@ end
 R's `rnorm` under the default inversion method; two uniforms per draw.
 """
 function r_rnorm(r::RRNG; mean::Real=0, sd::Real=1)
+    # As in R, these cases draw nothing from the stream.
+    (isnan(mean) || !isfinite(sd) || sd < 0) && return NaN
+    (sd == 0 || !isfinite(mean)) && return Float64(mean)
     u = floor(134217728 * r_runif(r)) + r_runif(r)
     mean + sd * _qnorm(u / 134217728)
 end
@@ -156,6 +159,8 @@ end
 R's `rexp` (Ahrens and Dieter 1972).
 """
 function r_rexp(r::RRNG; rate::Real=1)
+    (isnan(rate) || rate <= 0) && return NaN
+    isinf(rate) && return 0.0
     q = _REXP_Q
     a = 0.0
     u = r_runif(r)

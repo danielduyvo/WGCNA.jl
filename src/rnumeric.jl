@@ -134,12 +134,16 @@ _r_num2str(x) = string(x)
 
 # Resolve R's `corFnc`-style argument (a name or a function) to `f(X, Y)`.
 function _assoc_function(f, options)
-    g = f isa Function ? f :
-        f == "cor" ? cor :
-        f == "bicor" ? bicor :
-        throw(ArgumentError("Unrecognized correlation function \"$f\"; use \"cor\", \"bicor\" or a function."))
+    g = _cor_function(f)
     (X, Y) -> g(X, Y; options...)
 end
+_cor_function(f) = f isa Function ? f :
+    f == "cor" ? cor :
+    f == "bicor" ? bicor :
+    throw(ArgumentError("Unrecognized correlation function \"$f\"; use \"cor\", \"bicor\" or a function."))
+
+# Levels of a label vector as R's `factor` orders and prints them: numbers by value.
+_label_levels(labels) = _r_string.(sort(unique(labels)))
 
 _colmat(v::AbstractVector) = reshape(Float64.(v), :, 1)
 _colmat(M::AbstractMatrix) = Matrix{Float64}(M)

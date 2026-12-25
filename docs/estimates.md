@@ -457,6 +457,22 @@ mask was a `BitMatrix`, which kept the distance loop from vectorizing.
 It took 4.30 s before Phase 1; in-place buffers brought 3.53 s and threads the rest. The
 result is the same for any number of threads. A dash means not measured.
 
+### Phase 2 (2026-12-24, Apple M1, one thread)
+
+2000 genes, 100 samples, 40 simulated modules; best of 3, except single runs in R for
+`TOMsimilarityFromExpr` and `clusterCoef`. R uses its reference BLAS and Julia OpenBLAS, so
+rows dominated by matrix products (marked *) mostly compare the libraries.
+
+| Operation | Cost | R (s) | Julia (s) |
+|---|---|---|---|
+| `simulateDatExpr` | O(p n) | 0.112 | 0.020 |
+| `TOMsimilarityFromExpr` * | O(p^3 + p^2 n) | 2.19 | 0.270 |
+| `mergeCloseModules` | O(rounds x sum n k^2), less with the cache | 0.360 | 0.044 |
+| `nearestNeighborConnectivity` * | O(p^2 n) | 0.881 | 0.064 |
+| `subsetTOM`, 200 genes * | O(p k n + p k^2) | 0.099 | 0.010 |
+| `clusterCoef`, 600 genes * | O(p^3) | 0.422 | 0.009 |
+| `branchSplitFromStabilityLabels` x 100, 900 genes, 50 labelings | O(genes x labelings) | 0.214 | 0.064 |
+
 ### Mutation testing
 
 26 mutations to the discrete and tie rules of the Phase 0 functions (tie order, strict
@@ -469,6 +485,12 @@ Phase 1: 38 mutations. 32 were caught at first. Four exposed gaps in the corpora
 `maxLength`, a one-sample group in `modifiedBisquareWeights`); cases were added and all four
 are now caught. The other two cannot change a result: `goodGenes`' second count check and
 `bicor`'s first missing-value check are each implied by a neighbouring condition.
+
+Phase 2: 60 mutations. 52 were caught at first. Six exposed gaps (no module ever failed in
+`multiSetMEs`, points on histogram breaks, quantiles among ties, the denominator of
+`moduleMergeUsingKME`'s share); cases were added and all six are now caught. One showed a
+redundant guard in `hubGeneSignificance`, since removed. The last, `>` versus `>=` in
+reassignment, matters only for two genes with identical kME, which rounding decides.
 
 ## Scaling notes for later milestones (estimates, not yet measured)
 

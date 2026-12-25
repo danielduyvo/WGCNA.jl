@@ -61,6 +61,14 @@ export nPresent, stdErr, corPvalueFisher, corPvalueStudent, collectGarbage
 export replaceMissing, imputeByModule, vectorizeMatrix, lowerTri2matrix, transposeBigData, signifNumeric
 export spaste, prepComma, prependZeros, prependZeros_int, multiUnion, multiIntersect
 export multiGSub, multiSub, multiGrep, multiGrepl, shortenStrings, initProgInd, updateProgInd
+export simulateEigengeneNetwork, simulateModule, simulateSmallLayer, simulateDatExpr,
+       simulateMultiExpr, simulateDatExpr5Modules
+export signumAdjacencyFunction, sigmoidAdjacencyFunction, unsignedAdjacency, GTOMdist, vectorTOM, subsetTOM,
+       TOMsimilarityFromExpr, clusterCoef, nearestNeighborConnectivity, nearestNeighborConnectivityMS
+export multiSetMEs, mergeCloseModules, dynamicMergeCut, moduleMergeUsingKME, propVarExplained, addTraitToMEs,
+       multiData_eigengeneSignificance, hubGeneSignificance, alignExpr
+export branchSplit, branchSplit_dissim, branchSplitFromStabilityLabels, mtd_branchEigengeneDissim,
+       branchSplitFromStabilityLabels_prediction, branchSplitFromStabilityLabels_individualFraction
 
 import LinearAlgebra: mul!, BlasInt, svd, norm, lu, inv, opnorm, qr, issuccess,
                       SingularException, cholesky, Symmetric, dot
@@ -97,6 +105,7 @@ include("votinglinear.jl")
 include("multidata.jl")
 include("goodgenes.jl")
 include("network.jl")
+include("networkvariants.jl")
 include("distances.jl")
 include("hclust.jl")
 include("dendrogram.jl")
@@ -113,5 +122,7 @@ include("crosscor.jl")
 include("connectivity.jl")
 include("export.jl")
 include("merge.jl")
+include("mergemodules.jl")
+include("simulate.jl")
 
 end # module WGCNA

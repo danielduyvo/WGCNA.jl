@@ -108,7 +108,8 @@ function moduleEigengenes(expr::AbstractMatrix{Float64}, colors;
                           softPower::Real=6,
                           scale::Bool=true,
                           verbose::Int=0,
-                          indent::Int=0)
+                          indent::Int=0,
+                          _cache=nothing)
     size(expr, 2) == length(colors) ||
         throw(ArgumentError("ncol(expr) and length(colors) must be equal (one color per gene)."))
     ndims(expr) == 2 || throw(ArgumentError("expr must be two-dimensional."))
@@ -121,11 +122,11 @@ function moduleEigengenes(expr::AbstractMatrix{Float64}, colors;
         grey = eltype(colors) <: Number ? 0 : "grey"
     end
 
-    colorstr = string.(colors)
-    modlevels = sort(unique(colorstr))
+    colorstr = _r_string.(colors)
+    modlevels = _label_levels(colors)
     if excludeGrey
-        if any(colorstr .!= string(grey))
-            modlevels = [m for m in modlevels if m != string(grey)]
+        if any(colorstr .!= _r_string(grey))
+            modlevels = [m for m in modlevels if m != _r_string(grey)]
         else
             throw(ArgumentError("Color levels are empty. Possible reason: the only color is grey and grey module is excluded from the calculation."))
         end
@@ -151,6 +152,14 @@ function moduleEigengenes(expr::AbstractMatrix{Float64}, colors;
 
     for (i, mstr) in enumerate(modlevels)
         restrict1 = colorstr .== mstr
+        # mergeCloseModules recomputes eigengenes of mostly unchanged modules.
+        members = _cache === nothing ? nothing : findall(restrict1)
+        if members !== nothing && haskey(_cache, members)
+            c = _cache[members]
+            eigengenes[:, i], averageExpr[:, i], varExplained[:, i] = c.me, c.ae, c.ve
+            isPC[i], isHub[i], validAEs[i] = c.isPC, c.isHub, true
+            continue
+        end
         datModule = Matrix(expr[:, restrict1]')   # genes x samples
         n = size(datModule, 1)
         p = size(datModule, 2)
@@ -187,9 +196,7 @@ function moduleEigengenes(expr::AbstractMatrix{Float64}, colors;
             if n > 1 && ncols >= 1
                 A = V[:, 1:kve]
                 B = working'
-                C = hcat(A, B)
-                Rmat = cor(C; use="pairwise.complete.obs")
-                veMat = Rmat[1:kve, (kve + 1):end]
+                veMat = cor(A, Matrix(B))
                 ve = vec(mean(veMat .^ 2, dims=2))
                 for r in 1:min(kve, nVarExplained)
                     varExplained[r, i] = r <= length(ve) ? ve[r] : NaN
@@ -305,6 +312,8 @@ function moduleEigengenes(expr::AbstractMatrix{Float64}, colors;
         end
 
         validAEs[i] = true
+        members === nothing || (_cache[members] = (me=eigengenes[:, i], ae=averageExpr[:, i],
+            ve=varExplained[:, i], isPC=isPC[i], isHub=isHub[i]))
     end
 
     allOK = all(validMEs)

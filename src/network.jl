@@ -155,17 +155,15 @@ function TOMsimilarity(adjMat::AbstractMatrix{Float64};
     size(adjMat, 1) == size(adjMat, 2) || throw(ArgumentError("adjMat must be square."))
     isempty(adjMat) && throw(ArgumentError("adjMat has a zero dimension."))
 
+    adj = replace(adjMat, NaN => 0.0)              # R: any NA adjacency -> 0
+    _tom_from_adjacency!(adj, TOMType, TOMDenom, suppressTOMForZeroAdjacencies, suppressNegativeTOM)
+end
+
+# Topological overlap of an adjacency without missing values; sets its diagonal to 1.
+function _tom_from_adjacency!(adj::Matrix{Float64}, TOMType, TOMDenom, suppressTOMForZeroAdjacencies::Bool,
+                              suppressNegativeTOM::Bool)
     typ = findfirst(==(TOMType), _TOM_TYPES) - 1   # 0-based, matches the C enum
     denType = findfirst(==(TOMDenom), _TOM_DENOMS) - 1
-
-    adj = copy(adjMat)
-    @inbounds for i in axes(adj, 1)
-        isnan(adj[i, i]) && (adj[i, i] = 0.0)      # R: any NA adjacency -> 0
-        for j in axes(adj, 2)
-            isnan(adj[i, j]) && (adj[i, j] = 0.0)
-        end
-    end
-
     ng = size(adj, 1)
     conn = Vector{Float64}(undef, ng)
     @inbounds for i in 1:ng

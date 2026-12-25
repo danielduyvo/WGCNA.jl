@@ -128,7 +128,7 @@ Julia port of R's dotted `.consensusMEDissimilarity`: excludes the grey module,
 aggregates across sets by quantile, with optional quantile equalization.
 """
 function _consensusMEDissimilarity(MEs; useSets=nothing,
-                                   corOptions=Dict("use" => "pairwise.complete.obs"),
+                                   corFnc="cor", corOptions=(;),
                                    equalizeQuantiles::Bool=false,
                                    quantileSummary::AbstractString="mean",
                                    consensusQuantile::Real=0.0,
@@ -145,25 +145,20 @@ function _consensusMEDissimilarity(MEs; useSets=nothing,
     end
     isempty(useSets) && (useSets = collect(1:nSets))
 
-    levels0 = mevec[1].levels
+    levels0 = mevec[useSets[1]].levels
     useMEs_idx = [i for i in 1:length(levels0) if levels0[i] != greyLevel]
     nUseMEs = length(useMEs_idx)
     if nUseMEs == 0
         return Matrix{Float64}(undef, 0, 0)
     end
 
-    use_str = if corOptions isa AbstractDict
-        get(corOptions, "use", get(corOptions, :use, "pairwise.complete.obs"))
-    else
-        "pairwise.complete.obs"
-    end
-
+    f = _cor_function(corFnc)
     nUseSets = length(useSets)
     MEDiss = Array{Float64}(undef, nUseMEs, nUseMEs, nUseSets)
     for (sk, set) in enumerate(useSets)
         ME = mevec[set]
         sub = ME.eigengenes[:, useMEs_idx]
-        C = cor(sub; use=String(use_str))
+        C = f(sub; corOptions...)
         D = useAbs ? (1 .- abs.(C)) : (1 .- C)
         MEDiss[:, :, sk] = D
     end

@@ -40,7 +40,7 @@ acceptance; "same output, sooner" is.
 - **Julia-native.** Scoped RNG helpers, explicit complexity notes, Makie.jl for
   plots, and no reliance on R-4.4-only syntax such as `%||%`.
 
-## Current status (2026-12-24, Phases 0 and 1 complete)
+## Current status (2026-12-24, Phases 0 to 2 complete)
 
 WGCNA 1.74 exports **274 functions**. `test/api.tsv` lists each with its state, and
 `test/structure.jl` fails when a state stops matching the package, so these counts
@@ -48,11 +48,11 @@ come from a check. Update the manifest in the same change that ports a function.
 
 | State | Count | Meaning |
 |---|---|---|
-| ported | 124 | defined and exported; argument gaps are listed below |
+| ported | 155 | defined and exported; argument gaps are listed below |
 | throws | 3 | `hierarchicalBranchEigengeneDissim`, `orderMEsByHierarchicalConsensus`, `hierarchicalConsensusMEDissimilarity`; need Phase 4 |
-| todo | 147 | no Julia definition |
+| todo | 116 | no Julia definition |
 
-The suite has 11,259 checks in three groups (see "Verification commands").
+The suite has 12,514 checks in three groups (see "Verification commands").
 
 | Milestone | Scope | Status |
 |---|---|---|
@@ -66,6 +66,7 @@ The suite has 11,259 checks in three groups (see "Verification commands").
 | M7 | p-values, trait screening, prediction | done, gated against R |
 | M8 | hubs, connectivity, thresholds, export, `collapseRows` | done, gated against R |
 | Phase 1 | shared foundations: random draws, multi-set tools, data filtering, text helpers | done, gated against R |
+| Phase 2 | simulators, network variants, module merging, branch splits | done, gated against R |
 
 ### What Phase 0 repaired
 
@@ -91,6 +92,10 @@ Phase 1 found one more: `cor` crashed on about half of all constant columns whos
 inexact in binary (0.1, say), because a variance rounding below zero reached `sqrt`. It now
 gives `NaN`, as R does.
 
+Phase 2 found another: `moduleEigengenes` sorted numeric labels as text, so with labels of 10
+or more its columns came out as 0, 1, 10, 11, 2 instead of 0, 1, 2, 10, 11. The eigengenes
+were right and `levels` named them correctly, but the order differed from R's.
+
 Correction to the previous revision: it faulted `selectBranch` and `swapTwoBranches` for
 failing on unlabelled trees. R refuses those too. The real defect was on labelled trees.
 
@@ -104,6 +109,7 @@ failing on unlabelled trees. R refuses those too. The real defect was on labelle
 - `nearestCentroidPredictor`: no `returnFactor`, which always errors in R.
 - `empiricalBayesLM`: no `initialFitFunction`; covariates must be numeric.
 - `sample` for n > 1e7 uses a different algorithm in R; `r_sample` throws there.
+- `moduleMergeUsingKME` never merges when `threshNumber` is given, as in R; it warns.
 - Strings sort by code point, not by R's locale, which can reorder modules or groups
   whose names mix case.
 
@@ -363,23 +369,25 @@ still report one pass/fail per file. Traps met on the way, worth remembering:
 - A constant column that is inexact in binary has a variance made of rounding noise, whose
   sign depends on the compiler. Do not put one in a corpus.
 
-### Phase 2 — simulators, network variants, module merging
+### Phase 2 — simulators, network variants, module merging (done 2026-12-24)
 
-Simulators come early because they supply module-structured inputs for
-everything after them.
+31 functions, in `src/simulate.jl`, `src/networkvariants.jl`, `src/mergemodules.jl` and
+`src/branchsplit.jl`. What later phases need:
 
-- `simulateEigengeneNetwork`, `simulateModule`, `simulateSmallLayer`,
-  `simulateDatExpr`, `simulateMultiExpr`, `simulateDatExpr5Modules`.
-- `signumAdjacencyFunction`, `sigmoidAdjacencyFunction`, `unsignedAdjacency`,
-  `GTOMdist`, `vectorTOM`, `subsetTOM`, `TOMsimilarityFromExpr`, `clusterCoef`,
-  `nearestNeighborConnectivity`, `nearestNeighborConnectivityMS`.
-- `multiSetMEs`, `mergeCloseModules`, `dynamicMergeCut`,
-  `moduleMergeUsingKME`, `propVarExplained`, `addTraitToMEs`,
-  `multiData.eigengeneSignificance`, `hubGeneSignificance`, `alignExpr`.
-- `branchSplit`, `branchSplit.dissim`, `branchSplitFromStabilityLabels`,
-  `branchSplitFromStabilityLabels.prediction`,
-  `branchSplitFromStabilityLabels.individualFraction`,
-  `mtd.branchEigengeneDissim`.
+- **Simulators** take `rng`, a seed or an `RRNG`, and follow R's stream draw for draw:
+  `rng=7` is `set.seed(7)`. Use them for module-structured oracle inputs. Without `rng`
+  each call differs.
+- **`multiSetMEs`** returns a `Vector{ModuleEigengenes}`, the form `consensusOrderMEs`,
+  `mergeCloseModules` and `addTraitToMEs` take. Column names are `"ME" .* m.levels`.
+- **`mergeCloseModules`** caches eigengenes by module membership (`_cache` in
+  `moduleEigengenes`), so a round only computes modules that changed. The cache is valid
+  for one data set and one set of options.
+- **`TOMsimilarityFromExpr`** and `TOMsimilarity` share `_tom_from_adjacency!`, which
+  overwrites the diagonal of its input.
+- **`branchSplit_dissim`** compares data with their own quantiles, so the last bit counts:
+  `matrixStats` and `stats::quantile` round differently among ties. `_quantile_edge` has both.
+- **Labels.** Use `_label_levels` and `_r_string` for module labels: numbers sort by value.
+- `corOptions` is a `NamedTuple` throughout, where R takes a string or a list.
 
 ### Phase 3 — blockwise construction, one data set
 

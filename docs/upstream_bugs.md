@@ -69,6 +69,28 @@ what was meant, and Julia does what the code was for.
 | 27 | `bicor` | `robustX=FALSE` without `y` drops `quick` and `cosine` | same |
 | 28 | `modifiedBisquareWeights` | a one-sample group is judged by a quantile across genes instead of per gene | same |
 
+### Found in Phase 2 (2026-12-24)
+
+| # | Where | Problem | Julia |
+|---|---|---|---|
+| 29 | `TOMsimilarityFromExpr` (C `adjacency`) | `replaceMissingAdjacencies=TRUE` tests an error code that is never set, so nothing is replaced and one constant gene makes the whole TOM `NA` (except on signed hybrid networks) | intended |
+| 30 | `TOMsimilarityFromExpr` | `TOMType` `"signed 2"` and `"signed Nowick 2"` on an unsigned network drop the correlation sign that `"signed"` and `"signed Nowick"` keep, so they equal `"unsigned 2"` | same, documented |
+| 31 | `TOMsimilarityFromExpr` | `weights` are silently ignored for `corType="bicor"` | same, documented |
+| 32 | `moduleMergeUsingKME` | `threshNumber` drops the names used to look up cutoffs, so no modules are ever merged | same, with a warning |
+| 33 | `moduleMergeUsingKME` | a merge needs genes of at least two other modules above the cutoff (`length(modPercent)>1`), so two modules never merge | same, documented |
+| 34 | `moduleMergeUsingKME` | errors when only one module is given | works |
+| 35 | `multiSetMEs`, `mergeCloseModules` | any `useSets` that omits a set errors | intended |
+| 36 | `multiSetMEs` | with `useGenes`, colors of failed modules are written to the wrong genes | intended |
+| 37 | `mergeCloseModules` | `equalizeQuantiles=TRUE` always errors | intended |
+| 38 | `simulateMultiExpr` | `geneMeans` is checked, then ignored | intended |
+| 39 | `simulateModule` | near-module genes are never negatively correlated: the sign multiplies only their noise | same |
+| 40 | `simulateModule` | `propNegativeCor=0` errors unless `signed=TRUE`; so does `nGenes=0` | works |
+| 41 | `simulateDatExpr5Modules` | errors when the rounded module sizes do not add up to `nGenes` (17 of the 41 values from 20 to 60 with tripled default proportions) | grey takes the rest |
+| 42 | `simulateEigengeneNetwork` | never returns when `causeMat` has a cycle reachable from the anchors | error |
+| 43 | `simulateEigengeneNetwork` | `1:HighestLevel` runs over 1, 0 when the anchors have no children | same |
+| 44 | `vectorTOM` | errors for a single vector, and when the last block holds one gene | works |
+| 45 | `branchSplit.dissim` | errors when a single gene is selected | works |
+
 15 to 17 belong to Bioconductor `impute`, not WGCNA. 16 affects real data: any input over
 `maxp` (1500) rows can come back with zeros in place of missing values.
 

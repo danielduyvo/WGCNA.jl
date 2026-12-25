@@ -549,9 +549,9 @@ function cutree_hybrid(dendro::HclustResult, distM::AbstractMatrix{<:Real};
     (minClusterSize >= 0) || throw(ArgumentError(
         "minClusterSize must be non-negative, got $minClusterSize"))
     mcs = Float64(minClusterSize)
-    # R mutates the diagonal of the caller's matrix in place; work on a local
-    # copy so a caller's data is not silently changed.
-    Dd = iszero(diag(distM)) ? Matrix{Float64}(distM) :
+    # R zeroes the diagonal of the caller's matrix in place. Here a copy is made if
+    # that is needed; a matrix that is ready to use is only read.
+    Dd = iszero(diag(distM)) ? convert(Matrix{Float64}, distM) :
          (M = Matrix{Float64}(distM); for i in axes(M, 1); M[i, i] = 0.0; end; M)
 
     # R: refQuantile = 0.05, refMerge = max(1, round(nMerge * refQuantile)).
@@ -1136,6 +1136,9 @@ function cutreeDynamic(dendro::HclustResult;
     if met == 1
         # R's default for hybrid is deepSplit = 1, not FALSE.
         ds = deepSplit === nothing ? 1 : deepSplit
+        # R's default here is the cut height as given. cutreeHybrid alone would use it only
+        # after lowering it to the top of the tree, and leave more genes unassigned.
+        get(kwargs, :maxPamDist, nothing) === nothing && (kwargs = (; kwargs..., maxPamDist=cutHeight))
         return cutree_hybrid(dendro, distM; cutHeight=cutHeight,
                              minClusterSize=minClusterSize, deepSplit=ds,
                              kwargs...).labels

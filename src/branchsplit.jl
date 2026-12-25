@@ -41,30 +41,12 @@ aligned along the average expression.
 function alignedFirstPC(x::AbstractMatrix{<:Real}; power::Real=6, verbose::Int=0)
     X = Matrix{Float64}(x)
     n, g = size(X)
-    pc = try
-        svd(X).U[:, 1]
-    catch
-        nothing
-    end
+    pc = all(isfinite, X) ? svd(X).U[:, 1] : nothing
     if pc === nothing
-        # fallback: weighted mean
-        pc0 = vec(mean(X, dims=2))
+        # Missing data: a mean weighted by the correlation with the plain mean.
+        pc0 = [_mean_narm(r) for r in eachrow(X)]
         w = [abs(_scalar_cor(view(X, :, j), pc0))^power for j in 1:g]
-        W = reshape(w, 1, g)
-        pc = vec(mean(X .* W, dims=2))
-        # scale (center + scale by sd)
-        m = mean(pc); s = sqrt(sum((pc .- m).^2)/(length(pc)-1))
-        pc = s > 0 ? (pc .- m) ./ s : pc .- m
-        return pc
-    end
-    if any(!isfinite, pc)
-        pc0 = vec(mean(X, dims=2))
-        w = [abs(_scalar_cor(view(X, :, j), pc0))^power for j in 1:g]
-        W = reshape(w, 1, g)
-        pc = vec(mean(X .* W, dims=2))
-        m = mean(pc); s = sqrt(sum((pc .- m).^2)/(length(pc)-1))
-        pc = s > 0 ? (pc .- m) ./ s : pc .- m
-        return pc
+        return vec(_r_scale(_colmat([_mean_narm(r .* w) for r in eachrow(X)])))
     end
     # align
     w = [abs(_scalar_cor(view(X, :, j), pc))^power for j in 1:g]
@@ -106,10 +88,8 @@ function branchEigengeneDissim(expr::AbstractMatrix{<:Real}, branch1, branch2;
                                signed::Bool=true,
                                consensusQuantile::Real=0.0,
                                reproduceQuantileError::Bool=false)
-    X = Matrix{Float64}(expr)
-    b1 = Int.(branch1); b2 = Int.(branch2)
-    pc1 = alignedFirstPC(X[:, b1])
-    pc2 = alignedFirstPC(X[:, b2])
+    pc1 = alignedFirstPC(expr[:, Int.(branch1)])
+    pc2 = alignedFirstPC(expr[:, Int.(branch2)])
     use = _get_netopt(corOptions, "use", "pairwise.complete.obs")
     cor0 = corFnc(pc1, pc2; use=use)
     # allow corFnc to be a function accepting (x,y; use=)

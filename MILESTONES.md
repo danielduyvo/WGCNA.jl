@@ -40,7 +40,7 @@ acceptance; "same output, sooner" is.
 - **Julia-native.** Scoped RNG helpers, explicit complexity notes, Makie.jl for
   plots, and no reliance on R-4.4-only syntax such as `%||%`.
 
-## Current status (2026-12-24, Phases 0 to 2 complete)
+## Current status (2026-12-24, Phases 0 to 3 complete)
 
 WGCNA 1.74 exports **274 functions**. `test/api.tsv` lists each with its state, and
 `test/structure.jl` fails when a state stops matching the package, so these counts
@@ -48,11 +48,11 @@ come from a check. Update the manifest in the same change that ports a function.
 
 | State | Count | Meaning |
 |---|---|---|
-| ported | 155 | defined and exported; argument gaps are listed below |
+| ported | 171 | defined and exported; argument gaps are listed below |
 | throws | 3 | `hierarchicalBranchEigengeneDissim`, `orderMEsByHierarchicalConsensus`, `hierarchicalConsensusMEDissimilarity`; need Phase 4 |
-| todo | 116 | no Julia definition |
+| todo | 100 | no Julia definition |
 
-The suite has 12,514 checks in three groups (see "Verification commands").
+The suite has 14,029 checks in three groups (see "Verification commands").
 
 | Milestone | Scope | Status |
 |---|---|---|
@@ -67,6 +67,7 @@ The suite has 12,514 checks in three groups (see "Verification commands").
 | M8 | hubs, connectivity, thresholds, export, `collapseRows` | done, gated against R |
 | Phase 1 | shared foundations: random draws, multi-set tools, data filtering, text helpers | done, gated against R |
 | Phase 2 | simulators, network variants, module merging, branch splits | done, gated against R |
+| Phase 3 | blockwise modules, projective k-means, blockwise data | done, gated against R |
 
 ### What Phase 0 repaired
 
@@ -95,6 +96,13 @@ gives `NaN`, as R does.
 Phase 2 found another: `moduleEigengenes` sorted numeric labels as text, so with labels of 10
 or more its columns came out as 0, 1, 10, 11, 2 instead of 0, 1, 2, 10, 11. The eigengenes
 were right and `levels` named them correctly, but the order differed from R's.
+
+Phase 3 found two more:
+
+- `cutreeDynamic(method="hybrid")` limited the assignment of leftover genes by the cut height
+  after lowering it to the top of the tree; R uses the height as given. When the whole tree
+  is below the cut, some genes stayed unassigned that R assigns.
+- `alignedFirstPC` gave `NaN` for data with missing values instead of R's weighted mean.
 
 Correction to the previous revision: it faulted `selectBranch` and `swapTwoBranches` for
 failing on unlabelled trees. R refuses those too. The real defect was on labelled trees.
@@ -389,18 +397,26 @@ still report one pass/fail per file. Traps met on the way, worth remembering:
 - **Labels.** Use `_label_levels` and `_r_string` for module labels: numbers sort by value.
 - `corOptions` is a `NamedTuple` throughout, where R takes a string or a list.
 
-### Phase 3 — blockwise construction, one data set
+### Phase 3 — blockwise construction, one data set (done 2026-12-24)
 
-- `projectiveKMeans`, `sizeRestrictedClusterMerge`, `blockwiseModules`,
-  `recutBlockwiseTrees`, `blockwiseIndividualTOMs`, `newBlockwiseData`,
-  `mergeBlockwiseData`, `addBlockToBlockwiseData`, `BD.actualFileNames`,
-  `BD.nBlocks`, `BD.blockLengths`, `BD.getMetaData`, `BD.getData`,
-  `BD.checkAndDeleteFiles`, `sampledBlockwiseModules`.
+16 functions, in `src/blockwise.jl`, `src/projectivekmeans.jl` and `src/blockdata.jl`.
+`consensusProjectiveKMeans` was brought forward from Phase 4 because
+`blockwiseIndividualTOMs` needs it. What later phases need:
 
-`blockwiseModules` is the main user entry point: when it matches R end to end
-on simulated data with a fixed seed, the common single-set workflow is done.
-Predict peak memory as a function of block size before measuring it; dense
-adjacency at p = 10^4 is about 800 MB.
+- **`_detect_modules`** is the module detection shared by `blockwiseModules` and
+  `recutBlockwiseTrees`. Its options are a struct with fixed types, so that a new
+  combination of options does not recompile it.
+- **`_tom_from_expr`** computes one block's overlap from options checked once by
+  `_tom_options`; it does not limit `power`.
+- **Files.** Overlaps and `BlockwiseData` use our own format (`readBlockFile`), not .RData.
+  `_save_tom` and `_load_tom` stream a triangle without a second matrix.
+- **Removed genes** have block or cluster 0, where R has `NA`.
+- **Errors.** R wraps steps in `try` and carries on. Trap only what `_is_data_error` accepts:
+  trapping everything once hid a coding mistake as "no modules found".
+- **Corpus.** Trimming and reassignment rules are only reached with few samples (14 or so).
+  The randomized grids in `generate_blockwise.R` and `generate_kmeans.R` do that.
+- **Precompilation.** `src/WGCNA.jl` runs a small `blockwiseModules` when the package is
+  compiled, which cuts the first call in a session from 13.4 s to 0.33 s.
 
 ### Phase 4 — consensus
 
@@ -410,8 +426,7 @@ adjacency at p = 10^4 is about 800 MB.
   `simpleConsensusCalculation`, `simpleHierarchicalConsensusCalculation`,
   `individualTOMs`, `hierarchicalConsensusTOM`, `consensusTOM`,
   `consensusDissTOMandTree`.
-- `consensusProjectiveKMeans`, `blockwiseConsensusModules`,
-  `recutConsensusTrees`, `hierarchicalMergeCloseModules`,
+- `blockwiseConsensusModules`, `recutConsensusTrees`, `hierarchicalMergeCloseModules`,
   `hierarchicalConsensusModules`, `pruneConsensusModules`,
   `pruneAndMergeConsensusModules`, `sampledHierarchicalConsensusModules`.
 - `consensusKME`, `hierarchicalConsensusKME`, `selectFewestConsensusMissing`,

@@ -1,12 +1,12 @@
 # Every function WGCNA 1.74 exports: R name, Julia name, state (ported | throws | todo).
 # test/structure.jl fails when a state no longer matches the package.
 AFcorMI	AFcorMI	todo
-BD.actualFileNames	BD_actualFileNames	todo
-BD.blockLengths	BD_blockLengths	todo
-BD.checkAndDeleteFiles	BD_checkAndDeleteFiles	todo
-BD.getData	BD_getData	todo
-BD.getMetaData	BD_getMetaData	todo
-BD.nBlocks	BD_nBlocks	todo
+BD.actualFileNames	BD_actualFileNames	ported
+BD.blockLengths	BD_blockLengths	ported
+BD.checkAndDeleteFiles	BD_checkAndDeleteFiles	ported
+BD.getData	BD_getData	ported
+BD.getMetaData	BD_getMetaData	ported
+BD.nBlocks	BD_nBlocks	ported
 GOenrichmentAnalysis	GOenrichmentAnalysis	todo
 GTOMdist	GTOMdist	ported
 TOMdist	TOMdist	ported
@@ -16,7 +16,7 @@ TOMsimilarityFromExpr	TOMsimilarityFromExpr	ported
 TrueTrait	TrueTrait	ported
 WGCNAnThreads	WGCNAnThreads	ported
 accuracyMeasures	accuracyMeasures	todo
-addBlockToBlockwiseData	addBlockToBlockwiseData	todo
+addBlockToBlockwiseData	addBlockToBlockwiseData	ported
 addErrorBars	addErrorBars	todo
 addGrid	addGrid	todo
 addGuideLines	addGuideLines	todo
@@ -42,8 +42,8 @@ binarizeCategoricalColumns.pairwise	binarizeCategoricalColumns_pairwise	todo
 binarizeCategoricalVariable	binarizeCategoricalVariable	todo
 blockSize	blockSize	ported
 blockwiseConsensusModules	blockwiseConsensusModules	todo
-blockwiseIndividualTOMs	blockwiseIndividualTOMs	todo
-blockwiseModules	blockwiseModules	todo
+blockwiseIndividualTOMs	blockwiseIndividualTOMs	ported
+blockwiseModules	blockwiseModules	ported
 blueWhiteRed	blueWhiteRed	todo
 branchEigengeneDissim	branchEigengeneDissim	ported
 branchEigengeneSimilarity	branchEigengeneSimilarity	ported
@@ -71,7 +71,7 @@ consensusDissTOMandTree	consensusDissTOMandTree	todo
 consensusKME	consensusKME	todo
 consensusMEDissimilarity	consensusMEDissimilarity	ported
 consensusOrderMEs	consensusOrderMEs	ported
-consensusProjectiveKMeans	consensusProjectiveKMeans	todo
+consensusProjectiveKMeans	consensusProjectiveKMeans	ported
 consensusRepresentatives	consensusRepresentatives	todo
 consensusTOM	consensusTOM	todo
 consensusTreeInputs	consensusTreeInputs	todo
@@ -131,7 +131,7 @@ list2multiData	list2multiData	ported
 lowerTri2matrix	lowerTri2matrix	ported
 matchLabels	matchLabels	ported
 matrixToNetwork	matrixToNetwork	ported
-mergeBlockwiseData	mergeBlockwiseData	todo
+mergeBlockwiseData	mergeBlockwiseData	ported
 mergeCloseModules	mergeCloseModules	ported
 metaAnalysis	metaAnalysis	todo
 metaZfunction	metaZfunction	todo
@@ -172,7 +172,7 @@ networkConcepts	networkConcepts	todo
 networkScreening	networkScreening	todo
 networkScreeningGS	networkScreeningGS	todo
 newBlockInformation	newBlockInformation	todo
-newBlockwiseData	newBlockwiseData	todo
+newBlockwiseData	newBlockwiseData	ported
 newConsensusOptions	newConsensusOptions	todo
 newConsensusTree	newConsensusTree	todo
 newCorrelationOptions	newCorrelationOptions	todo
@@ -210,7 +210,7 @@ prepComma	prepComma	ported
 prependZeros	prependZeros	ported
 prependZeros.int	prependZeros_int	ported
 preservationNetworkConnectivity	preservationNetworkConnectivity	todo
-projectiveKMeans	projectiveKMeans	todo
+projectiveKMeans	projectiveKMeans	ported
 propVarExplained	propVarExplained	ported
 proportionsInAdmixture	proportionsInAdmixture	todo
 pruneAndMergeConsensusModules	pruneAndMergeConsensusModules	todo
@@ -219,7 +219,7 @@ qvalue	qvalue	ported
 qvalue.restricted	qvalue_restricted	todo
 randIndex	randIndex	todo
 rankPvalue	rankPvalue	todo
-recutBlockwiseTrees	recutBlockwiseTrees	todo
+recutBlockwiseTrees	recutBlockwiseTrees	ported
 recutConsensusTrees	recutConsensusTrees	todo
 redWhiteGreen	redWhiteGreen	todo
 reflectBranch	reflectBranch	ported
@@ -230,7 +230,7 @@ replaceMissing	replaceMissing	ported
 returnGeneSetsAsList	returnGeneSetsAsList	todo
 rgcolors.func	rgcolors_func	ported
 rowQuantileC	rowQuantileC	ported
-sampledBlockwiseModules	sampledBlockwiseModules	todo
+sampledBlockwiseModules	sampledBlockwiseModules	ported
 sampledHierarchicalConsensusModules	sampledHierarchicalConsensusModules	todo
 scaleFreeFitIndex	scaleFreeFitIndex	ported
 scaleFreePlot	scaleFreePlot	todo
@@ -251,7 +251,7 @@ simulateModule	simulateModule	ported
 simulateMultiExpr	simulateMultiExpr	ported
 simulateSmallLayer	simulateSmallLayer	ported
 sizeGrWindow	sizeGrWindow	todo
-sizeRestrictedClusterMerge	sizeRestrictedClusterMerge	todo
+sizeRestrictedClusterMerge	sizeRestrictedClusterMerge	ported
 softConnectivity	softConnectivity	ported
 softConnectivity.fromSimilarity	softConnectivity_fromSimilarity	ported
 spaste	spaste	ported

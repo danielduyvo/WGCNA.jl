@@ -69,7 +69,12 @@ export multiSetMEs, mergeCloseModules, dynamicMergeCut, moduleMergeUsingKME, pro
        multiData_eigengeneSignificance, hubGeneSignificance, alignExpr
 export branchSplit, branchSplit_dissim, branchSplitFromStabilityLabels, mtd_branchEigengeneDissim,
        branchSplitFromStabilityLabels_prediction, branchSplitFromStabilityLabels_individualFraction
+export projectiveKMeans, sizeRestrictedClusterMerge, consensusProjectiveKMeans
+export blockwiseModules, recutBlockwiseTrees, blockwiseIndividualTOMs, sampledBlockwiseModules
+export BlockwiseData, newBlockwiseData, mergeBlockwiseData, addBlockToBlockwiseData, readBlockFile,
+       BD_actualFileNames, BD_nBlocks, BD_blockLengths, BD_getMetaData, BD_getData, BD_checkAndDeleteFiles
 
+import LinearAlgebra
 import LinearAlgebra: mul!, BlasInt, svd, norm, lu, inv, opnorm, qr, issuccess,
                       SingularException, cholesky, Symmetric, dot
 import Statistics: mean, cov, median, var
@@ -124,5 +129,15 @@ include("export.jl")
 include("merge.jl")
 include("mergemodules.jl")
 include("simulate.jl")
+include("blockdata.jl")
+include("projectivekmeans.jl")
+include("blockwise.jl")
+
+# Compile the main workflow with the package, so that its first call in a session is quicker.
+let X = [sin(i * j) + sin(i * (j % 5)) for i in 1:16, j in 1:60]
+    if ccall(:jl_generating_output, Cint, ()) == 1
+        blockwiseModules(X; minModuleSize=5, networkType="signed")
+    end
+end
 
 end # module WGCNA

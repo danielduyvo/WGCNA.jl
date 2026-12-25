@@ -473,6 +473,22 @@ rows dominated by matrix products (marked *) mostly compare the libraries.
 | `clusterCoef`, 600 genes * | O(p^3) | 0.422 | 0.009 |
 | `branchSplitFromStabilityLabels` x 100, 900 genes, 50 labelings | O(genes x labelings) | 0.214 | 0.064 |
 
+### Phase 3 (2026-12-24, Apple M1, one thread)
+
+6000 genes, 100 samples, 20 simulated modules; one run in R, one or best of two in Julia
+after a first call. Labels agree. R uses its reference BLAS, so much of the difference is
+the library (matrix products and SVDs dominate).
+
+| Operation | Cost | R (s) | Julia (s) |
+|---|---|---|---|
+| `blockwiseModules`, 2000 genes, one block | O(m^3 + m^2 n) | 3.72 | 0.339 |
+| `projectiveKMeans`, 6000 genes, blocks of 2000 | O(k p n) per iteration, O(k^2) per merge | 4.64 | 1.48 |
+| `blockwiseModules`, 6000 genes, same blocks, saving overlaps | sum over blocks | 16.1 | 2.11 |
+| `recutBlockwiseTrees` on that result | O(sum m^2) | 3.63 | 0.145 |
+
+Peak memory for one block of 5000 genes was predicted as two m by m matrices (0.4 GB) and
+measured at 0.57 GB, nearly three: the prediction left out the clustering's condensed copy.
+
 ### Mutation testing
 
 26 mutations to the discrete and tie rules of the Phase 0 functions (tie order, strict
@@ -492,6 +508,11 @@ Phase 2: 60 mutations. 52 were caught at first. Six exposed gaps (no module ever
 redundant guard in `hubGeneSignificance`, since removed. The last, `>` versus `>=` in
 reassignment, matters only for two genes with identical kME, which rounding decides.
 
+Phase 3: 60 mutations. 33 were caught at first, which showed that fixed examples did not reach
+the trimming, reassignment and move-refusal rules. A random search for settings that expose
+each survivor led to the randomized grids, and 55 are now caught. Of the other five, three have
+no reachable effect and two differ only when floating-point values tie.
+
 ## Scaling notes for later milestones (estimates, not yet measured)
 
 | Operation | Complexity | Note |
@@ -505,7 +526,7 @@ reassignment, matters only for two genes with identical kME, which rounding deci
 | ~~`cutreeDynamicTree`~~ | ~~O(p)~~ -> **O(p log p) deep** | **measured M4**; ~20x R, linear in practice |
 | ~~`cutreeHybrid`~~ | ~~O(p log p) + PAM O(p^2)~~ -> **O(p^2)** | **measured M4**; ~6x R, quadratic |
 | `moduleEigengenes` | O(sum n*k^2) over module sizes k | M5 next; predict BLAS-3 share and small-k overhead |
-| `blockwiseModules` | blocks keep peak memory O(block^2) | |
+| ~~`blockwiseModules`~~ | ~~blocks keep peak memory O(block^2)~~ | **measured in Phase 3** |
 | `modulePreservation` | O(nPerm * p^2 * n) | the real cost driver |
 
 These are recorded now so the later milestones can be budgeted against a

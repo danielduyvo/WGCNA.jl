@@ -144,21 +144,35 @@ function TOMsimilarityFromExpr(datExpr::AbstractMatrix{Float64}; weights=nothing
         pearsonFallback::AbstractString="individual", cosineCorrelation::Bool=false,
         replaceMissingAdjacencies::Bool=false, suppressTOMForZeroAdjacencies::Bool=false,
         suppressNegativeTOM::Bool=false, nThreads::Integer=0, verbose::Integer=0, indent::Integer=0)
-    corType in ("pearson", "bicor") || throw(ArgumentError("Invalid corType=\"$corType\"; expected \"pearson\" or \"bicor\"."))
-    TOMType in _TOM_TYPES || throw(ArgumentError("Unrecognized TOMType=\"$TOMType\"."))
-    TOMDenom in _TOM_DENOMS || throw(ArgumentError("Unrecognized TOMDenom=\"$TOMDenom\"."))
-    _check_network_type(networkType)
-    0 <= maxPOutliers <= 1 || throw(ArgumentError("maxPOutliers must be between 0 and 1."))
-    quickCor >= 0 || throw(ArgumentError("quickCor must be non-negative."))
+    o = _tom_options(; corType, networkType, TOMType, TOMDenom, maxPOutliers, quickCor, pearsonFallback, cosineCorrelation,
+                     replaceMissingAdjacencies, suppressTOMForZeroAdjacencies, suppressNegativeTOM)
     1 <= power <= 30 || throw(ArgumentError("power must be between 1 and 30."))
     W = _checkAndScaleWeights(weights, datExpr; scaleByMax=false)
+    _tom_from_expr(datExpr, W, power, o; nThreads=nThreads, verbose=verbose, indent=indent)
+end
+
+# Checked options for _tom_from_expr, which blockwise functions call once per block.
+function _tom_options(; o...)
+    o = NamedTuple(o)
+    o.corType in ("pearson", "bicor") ||
+        throw(ArgumentError("Invalid corType=\"$(o.corType)\"; expected \"pearson\" or \"bicor\"."))
+    o.TOMType in _TOM_TYPES || throw(ArgumentError("Unrecognized TOMType=\"$(o.TOMType)\"."))
+    o.TOMDenom in _TOM_DENOMS || throw(ArgumentError("Unrecognized TOMDenom=\"$(o.TOMDenom)\"."))
+    _check_network_type(o.networkType)
+    0 <= o.maxPOutliers <= 1 || throw(ArgumentError("maxPOutliers must be between 0 and 1."))
+    o.quickCor >= 0 || throw(ArgumentError("quickCor must be non-negative."))
+    o
+end
+
+function _tom_from_expr(datExpr, W, power, o; nThreads=0, verbose=0, indent=0)
+    (; corType, networkType, TOMType, quickCor) = o
     verbose > 0 && println("  "^indent, "TOM calculation: adjacency..")
     C = corType == "pearson" ?
-        cor(datExpr; weights_x=W, quick=quickCor, cosine=cosineCorrelation, nThreads=nThreads) :
-        bicor(datExpr; maxPOutliers=maxPOutliers, quick=quickCor, pearsonFallback=pearsonFallback,
-              cosine=cosineCorrelation, nThreads=nThreads)
+        cor(datExpr; weights_x=W, quick=quickCor, cosine=o.cosineCorrelation, nThreads=nThreads) :
+        bicor(datExpr; maxPOutliers=o.maxPOutliers, quick=quickCor, pearsonFallback=o.pearsonFallback,
+              cosine=o.cosineCorrelation, nThreads=nThreads)
     if any(isnan, C)
-        replaceMissingAdjacencies || throw(ArgumentError(
+        o.replaceMissingAdjacencies || throw(ArgumentError(
             "Some correlations are undefined (constant or empty genes). Remove those genes, e.g. with goodGenes, " *
             "or set replaceMissingAdjacencies=true."))
         replace!(C, NaN => networkType == "signed" ? -1.0 : 0.0)
@@ -170,7 +184,7 @@ function TOMsimilarityFromExpr(datExpr::AbstractMatrix{Float64}; weights=nothing
     end
     TOMType == "none" && return _setdiag!(C, 1.0)
     verbose > 0 && println("  "^indent, "TOM calculation: overlap..")
-    _tom_from_adjacency!(C, TOMType, TOMDenom, suppressTOMForZeroAdjacencies, suppressNegativeTOM)
+    _tom_from_adjacency!(C, TOMType, o.TOMDenom, o.suppressTOMForZeroAdjacencies, o.suppressNegativeTOM)
 end
 
 """

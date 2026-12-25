@@ -183,7 +183,7 @@ function _tom_from_adjacency!(adj::Matrix{Float64}, TOMType, TOMDenom, suppressT
     unsigned_family = typ in (1, 4)
     form = typ > 3                                    # "2"-suffixed variants
 
-    tom = Matrix{Float64}(undef, ng, ng)
+    tom = S             # each pair reads only its own entry of S, below the diagonal
     @inbounds for j in 1:(ng - 1)
         for i in (j + 1):ng
             a = adj[i, j]

@@ -21,7 +21,7 @@ values. Here such inputs use every other row as a neighbour.
 Complexity: O(q p n) for `q` rows with missing values among `p` rows, `n` columns.
 """
 function impute_knn(data::AbstractMatrix{<:Real}; k::Integer=10, rowmax::Real=0.5,
-                    colmax::Real=0.8, maxp::Integer=1500, rng_seed::Integer=362436069)
+                    colmax::Real=0.8, maxp::Integer=1500, rng_seed::Union{Integer,RRNG}=362436069)
     k >= 1 || throw(ArgumentError("k must be positive."))
     x = Matrix{Float64}(data)
     p, n = size(x)
@@ -37,7 +37,7 @@ function impute_knn(data::AbstractMatrix{<:Real}; k::Integer=10, rowmax::Real=0.
     any(omit) && @warn "$(count(omit)) rows with more than $(round(100rowmax; digits=1))% entries missing; mean imputation used for these rows"
 
     xk, mk = x[keep, :], miss[keep, :]
-    imp = _knn_impute(xk, mk, Int(k), Int(maxp), RRNG(rng_seed))
+    imp = _knn_impute(xk, mk, Int(k), Int(maxp), _as_rrng(rng_seed))
     if any(omit) || any(isnan, imp)
         # R's mean.miss runs x[imiss] <- 0 with a 0/1 integer mask, which zeroes x[1, 1]
         # rather than the missing entries. This shifts the first column mean.

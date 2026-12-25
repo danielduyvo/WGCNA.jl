@@ -91,6 +91,30 @@ what was meant, and Julia does what the code was for.
 | 44 | `vectorTOM` | errors for a single vector, and when the last block holds one gene | works |
 | 45 | `branchSplit.dissim` | errors when a single gene is selected | works |
 
+### Found in Phase 3 (2026-12-24)
+
+| # | Where | Problem | Julia |
+|---|---|---|---|
+| 46 | `blockwiseModules`, `recutBlockwiseTrees` | a reassigned gene gets the *column number* of its best eigengene as label; once a module has been deleted that is another module's label, or none's | same, documented |
+| 47 | `recutBlockwiseTrees` | labels go to the wrong genes when `goodGenes` leaves any out (238 of 240 labels changed in a test) | intended |
+| 48 | `recutBlockwiseTrees` | never returns if tree cutting fails, or eigengenes fail with `trapErrors=TRUE`: `next` skips the block counter | continues |
+| 49 | `recutBlockwiseTrees` | merges modules by Pearson correlation for `corType="bicor"` too | same, documented |
+| 50 | `blockwiseModules` | `weights` are not split by block: errors with more than one block | intended |
+| 51 | `blockwiseModules` | `stabilityLabels` are not matched to blocks or to the genes kept, so other genes' labels are used | intended |
+| 52 | `blockwiseModules` | `useBranchSplit=TRUE` overwrites the stability criterion | both apply |
+| 53 | `blockwiseModules` | `stabilityLabels` without `minStabilityDissim` leaves every gene unassigned, with a warning | error |
+| 54 | `blockwiseModules` | errors when a block has one gene | gene stays unassigned |
+| 55 | `projectiveKMeans`, `consensusProjectiveKMeans` | `rank(changedKeep)` should be `match(changedKeep, keep)`: after a move the first few centers are recomputed instead of the changed ones | same, documented |
+| 56 | `projectiveKMeans` | the result leaves out genes removed by `checkData`, so it does not line up with the input | full length, 0 for removed genes |
+| 57 | `projectiveKMeans` | stopping at `maxIterations` merges by outdated sizes, or errors if a cluster has emptied | current sizes |
+| 58 | `projectiveKMeans` | errors with fewer than 20 genes by default (no centers) | one center |
+| 59 | `sizeRestrictedClusterMerge` | errors when no cluster is below `maxSize` | returned unchanged |
+| 60 | `consensusProjectiveKMeans` | once a cluster is full, a wrong index keeps later small clusters from merging | same, documented |
+| 61 | `consensusProjectiveKMeans` | `impute.knn` reseeds R's random stream, so `randomSeed` has no effect with missing data | same, documented |
+| 62 | `blockwiseIndividualTOMs` | a plain matrix is documented but errors | works |
+| 63 | `sampledBlockwiseModules` | errors with fewer than `nPowerCheckSamples` (2000) genes | uses all genes |
+| 64 | `sampledBlockwiseModules` | blocks are drawn with `set.seed(NULL)`, so runs with several blocks cannot be repeated | seeded |
+
 15 to 17 belong to Bioconductor `impute`, not WGCNA. 16 affects real data: any input over
 `maxp` (1500) rows can come back with zeros in place of missing values.
 

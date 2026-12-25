@@ -168,6 +168,26 @@ what was meant, and Julia does what the code was for.
 | 111 | `preservationNetworkConnectivity` | hyperbolic measures are missing for a gene with an adjacency of 0 in both sets, so for practically all genes of signed hybrid networks | same, documented |
 | 112 | `signedKME` | `MEWeights` are ignored, or an error if `exprWeights` are given too | used |
 | 113 | `cor`, `bicor` | a constant column gives `NA`, 0 or noise near 1e-9, depending on how the mean of the repeated value rounds (0.1 four times: 0; twenty times: `NA`) | same quirk, but not always for the same columns |
+| 114 | `standardScreeningCensoredTime` | fails if `event` is coded 1/2, which `Surv` accepts: the deviance residuals use the code as it is | both codings work |
+| 115 | `standardScreeningCensoredTime` | `dichotomizationResults` fails if the expression has missing values | works |
+| 116 | `standardScreeningCensoredTime` | `MinimumDichotPvalue` is `Inf` for a gene whose splits are all constant | `NaN` |
+| 117 | `metaAnalysis` | a set where a gene has no statistic still counts in the denominator of the combined Z, which shrinks it | same, documented |
+| 118 | `networkScreening` | p-values below about 1e-16 are returned as 0 | accurate |
+| 119 | `networkScreening` | fails if a block has a single eigengene | works |
+| 120 | `networkScreeningGS`, `automaticNetworkScreeningGS` | fail with one eigengene, or a block of one | work |
+| 121 | `automaticNetworkScreening` | `...` is ignored | no such argument |
+| 122 | `networkConcepts` | `VarExplained` holds the average expression, not the variance explained | proportion of variance explained |
+| 123 | `conformityDecomposition` | fails if `Cl` has a single module (`Factorizability` not found) | works |
+| 124 | `conformityDecomposition`, `conformityBasedNetworkConcepts` | fail for a network, or a module, without connections | `NaN` |
+| 125 | `adjacency.polyReg`, `adjacency.splineReg` | the check for enough samples compares missing samples with the number of genes | checks samples |
+| 126 | `adjacency.polyReg` | fails if a gene has no more distinct values than `degree` | works |
+| 127 | `adjacency.splineReg` | fails if all knots fall on one boundary | works |
+| 128 | `populationMeansInAdmixture` | centres only the last cell type, and fails if that column has missing values | centres the same column; missing values are skipped |
+| 129 | `proportionsInAdmixture` | `data.frame` alters gene names such as `HLA-A`, so these markers are dropped silently | matched |
+| 130 | `proportionsInAdmixture` | fails if a marker is listed twice, or with one cell type | works; the first row counts |
+| 131 | `binarizeCategoricalVariable` | fails for one level with both kinds of indicator (subscript), and if no level is left while the first is dropped (negative `ncol`) | work |
+| 132 | `convertNumericColumnsToNumeric` | `naStrings` is ignored | used |
+| 133 | `userListEnrichment` | fails if no gene is in any list | empty result |
 
 15 to 17 belong to Bioconductor `impute`, not WGCNA. 16 affects real data: any input over
 `maxp` (1500) rows can come back with zeros in place of missing values.

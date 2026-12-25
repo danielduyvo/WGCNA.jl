@@ -86,6 +86,15 @@ export consensusKME, hierarchicalConsensusKME, rankPvalue, qvalue_restricted, co
 
 export modulePreservation, coClustering, coClustering_permutationTest, randIndex, accuracyMeasures
 export correlationPreservation, setCorrelationPreservation, preservationNetworkConnectivity
+export coxRegressionResiduals, standardScreeningCensoredTime, standardScreeningNumericTrait, metaZfunction, metaAnalysis,
+       corPredictionSuccess, relativeCorPredictionSuccess
+export networkScreening, networkScreeningGS, automaticNetworkScreening, automaticNetworkScreeningGS
+export conformityDecomposition, networkConcepts, fundamentalNetworkConcepts, conformityBasedNetworkConcepts
+export adjacency_polyReg, adjacency_splineReg, populationMeansInAdmixture, proportionsInAdmixture
+export Factor, binarizeCategoricalVariable, binarizeCategoricalColumns, binarizeCategoricalColumns_forRegression,
+       binarizeCategoricalColumns_forPlots, binarizeCategoricalColumns_pairwise, convertNumericColumnsToNumeric,
+       factorizeNonNumericColumns
+export userListEnrichment, returnGeneSetsAsList, GOenrichmentAnalysis
 
 import LinearAlgebra
 import Mmap
@@ -152,6 +161,13 @@ include("consensusmodules.jl")
 include("consensuskme.jl")
 include("preservation.jl")
 include("clustercomparison.jl")
+include("categorical.jl")
+include("coxph.jl")
+include("screening.jl")
+include("networkconcepts.jl")
+include("regressionadjacency.jl")
+include("admixture.jl")
+include("genesets.jl")
 
 # Compile the main workflow with the package, so that its first call in a session is quicker.
 let X = [sin(i * j) + sin(i * (j % 5)) for i in 1:16, j in 1:60]

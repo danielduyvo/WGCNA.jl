@@ -529,6 +529,27 @@ means between modules read in permuted order. Now a Cholesky factorization shows
 eigenvalues sum to the trace, and Lanczos iteration gives the leading vector. Peak memory was
 1.3 GB in Julia, compilation included; R's was not measured.
 
+### Phase 6 (2026-12-25, Apple M1)
+
+No estimate was written before these were measured, so there is no prediction to compare with. The
+costs are read from the finished code. 100 samples; R was timed once, Julia is the best of three
+after compilation. Scripts: `test/benchmark/bench_screening.R` and `.jl`.
+
+| Operation | Cost | R (s) | Julia, 1 thread (s) | Julia, 4 threads (s) |
+|---|---|---|---|---|
+| `standardScreeningNumericTrait`, 1000 genes | O(p n) | 0.119 | 0.018 | 0.011 |
+| `standardScreeningCensoredTime`, 300 genes, Cox models | O(p n log n) | 0.413 | 0.013 | 0.011 |
+| `networkScreening`, 1000 genes, 20 eigengenes | O(p n k) | 0.055 | 0.0041 | 0.0032 |
+| `conformityDecomposition`, 300 nodes | O(iterations p^2) | 1.36 | 0.0028 | 0.0056 |
+| `fundamentalNetworkConcepts`, 1000 nodes | O(p^3) product | 2.17 | 0.018 | 0.020 |
+| `adjacency.polyReg`, 60 genes | O(p^2 n degree) | 2.27 | 0.0008 | 0.0005 |
+| `adjacency.splineReg`, 60 genes | O(p^2 n df) | 2.78 | 0.0080 | 0.0029 |
+| `adjacency.polyReg`, 1000 genes | O(p^2 n degree) | | 0.029 | 0.025 |
+| `userListEnrichment`, 5000 genes, brain lists | O(genes + pairs of sets) | 2.10 | 0.034 | 0.034 |
+
+R fits one regression per pair of genes. Julia builds one projection per predictor and applies it to
+all genes, which is where the large factor comes from. These sizes are small; larger ones were not timed.
+
 ### Mutation testing
 
 26 mutations to the discrete and tie rules of the Phase 0 functions (tie order, strict
@@ -564,6 +585,14 @@ simplified; eleven exposed gaps (genes with fewer than four values, constant gen
 the sizes of artificial modules, q-values of 0), for which cases were added and which are now
 caught; and one, a floor for means before taking logs, is out of reach of real input. A second round
 on the reworked code, 6 mutations, was caught in full.
+
+Phase 6: 121 mutations, of which 19 survived at first. One exposed an error: Julia returned `NaN` for
+the log-rank p-value of a gene without events, where R gives 1. One showed a redundant guard, since
+simplified. Fourteen exposed gaps (outliers that halve Newton steps, an eigengene equal to the trait,
+values on class boundaries, few samples when merging, repeated cell types); all sixteen are now caught.
+Three remain. The reference level of a covariate cannot change residuals. An extra Newton step after
+halving changes results only below the tolerance. Filtering useless genes before finding modules
+repeats what `blockwiseModules` does, except where such genes would affect which samples it drops.
 
 ## Scaling notes for later milestones (estimates, not yet measured)
 

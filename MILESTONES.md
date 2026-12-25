@@ -40,7 +40,7 @@ acceptance; "same output, sooner" is.
 - **Julia-native.** Scoped RNG helpers, explicit complexity notes, Makie.jl for
   plots, and no reliance on R-4.4-only syntax such as `%||%`.
 
-## Current status (2026-12-25, Phases 0 to 5 complete)
+## Current status (2026-12-25, Phases 0 to 6 complete, except two functions)
 
 WGCNA 1.74 exports **274 functions**. `test/api.tsv` lists each with its state, and
 `test/structure.jl` fails when a state stops matching the package, so these counts
@@ -48,11 +48,11 @@ come from a check. Update the manifest in the same change that ports a function.
 
 | State | Count | Meaning |
 |---|---|---|
-| ported | 209 | defined and exported; argument gaps are listed below |
+| ported | 238 | defined and exported; argument gaps are listed below |
 | throws | 0 | defined but not implemented |
-| todo | 65 | no Julia definition |
+| todo | 36 | no Julia definition |
 
-The suite has 17,185 checks in three groups (see "Verification commands").
+The suite has 18,911 checks in three groups (see "Verification commands").
 
 | Milestone | Scope | Status |
 |---|---|---|
@@ -70,6 +70,7 @@ The suite has 17,185 checks in three groups (see "Verification commands").
 | Phase 3 | blockwise modules, projective k-means, blockwise data | done, gated against R |
 | Phase 4 | consensus overlaps, consensus and hierarchical modules, kME, representatives | done, gated against R |
 | Phase 5 | module preservation, co-clustering, accuracy, preservation of eigengene networks | done, gated against R |
+| Phase 6 | trait screening, meta-analysis, network concepts, regression adjacencies, admixture, categorical data, gene lists | done, gated against R; `mutualInfoAdjacency` and `AFcorMI` left |
 
 ### What Phase 0 repaired
 
@@ -464,27 +465,21 @@ Its `corOptions` is a NamedTuple, as elsewhere. What later phases need:
 - **Tables** come back as `(modules, names, data)` with R's column names.
 - **Not ported:** the interpolation plots, which belong to Phase 7.
 
-### Phase 6 — screening and numeric tail
+### Phase 6 — screening and numeric tail (done 2026-12-25)
 
-- `standardScreeningNumericTrait`, `standardScreeningCensoredTime`,
-  `metaZfunction`, `metaAnalysis`,
-  `corPredictionSuccess`, `relativeCorPredictionSuccess`, `networkScreening`,
-  `networkScreeningGS`, `automaticNetworkScreening`,
-  `automaticNetworkScreeningGS`, `coxRegressionResiduals`.
-- `conformityDecomposition`, `networkConcepts`,
-  `conformityBasedNetworkConcepts`, `fundamentalNetworkConcepts`,
-  `adjacency.polyReg`, `adjacency.splineReg`, `mutualInfoAdjacency`, `AFcorMI`,
-  `populationMeansInAdmixture`, `proportionsInAdmixture`.
-- `binarizeCategoricalVariable`, `binarizeCategoricalColumns`,
-  `binarizeCategoricalColumns.forRegression`,
-  `binarizeCategoricalColumns.forPlots`, `binarizeCategoricalColumns.pairwise`,
-  `convertNumericColumnsToNumeric`, `factorizeNonNumericColumns`.
-- `userListEnrichment`, `returnGeneSetsAsList`, and `GOenrichmentAnalysis`,
-  which upstream reduced to an error pointing at `anRichment`: port that error.
+29 functions, in `src/screening.jl`, `src/coxph.jl`, `src/networkconcepts.jl`,
+`src/regressionadjacency.jl`, `src/admixture.jl`, `src/categorical.jl` and `src/genesets.jl`.
+`mutualInfoAdjacency` and `AFcorMI` are left: they need R packages (open question 2). What later
+phases need:
 
-External needs: Cox regression (R `survival`), concordance (`Hmisc`), and
-natural splines. `mutualInfoAdjacency` cannot be oracle-tested until `infotheo`,
-`minet` and `entropy` are installed in R; they are missing here.
+- **Cox regression** (`_coxfit`, Efron ties) and concordance are written here, following `survival`
+  and `Hmisc`; there is no new dependency.
+- **`Factor`** (exported) stands for R's factor where the order of levels matters. `_table_columns`
+  reads any table given as columns.
+- **Gene lists.** `data/genelists/*.tsv` (1.6 MB) are the lists shipped with R's WGCNA, which is
+  licensed GPL (>= 2). This repository has no license file yet; settle that before publishing it.
+- **`GOenrichmentAnalysis`** only raises upstream's error, as in R.
+- **Rounding.** R's results for two samples or constant genes are rounding noise; tests mask them.
 
 ### Phase 7 — plotting (Makie)
 

@@ -482,7 +482,9 @@ Its `corOptions` is a NamedTuple, as elsewhere. What later phases need:
 - **`Factor`** (exported) stands for R's factor where the order of levels matters. `_table_columns`
   reads any table given as columns.
 - **Gene lists.** `data/genelists/*.tsv` (1.6 MB) are the lists shipped with R's WGCNA, which is
-  licensed GPL (>= 2). This repository has no license file yet; settle that before publishing it.
+  licensed GPL (>= 2).
+- **License.** `GPL-2.0-only`, because `impute` is GPL-2 without "or later"; `NOTICE.md` credits the original works. Code
+  from GPL-3 packages such as `infotheo` and `entropy` must not be copied: write from the published formulas.
 - **`GOenrichmentAnalysis`** only raises upstream's error, as in R.
 - **Rounding.** R's results for two samples or constant genes are rounding noise; tests mask them.
 
@@ -508,7 +510,7 @@ Its `corOptions` is a NamedTuple, as elsewhere. What later phases need:
 
 ### Phase 8 — mutual information (done 2026-12-25)
 
-`mutualInfoAdjacency` and `AFcorMI`, in `src/mutualinfo.jl`. The entropies of packages `infotheo` and `entropy` are written here.
+`mutualInfoAdjacency` and `AFcorMI`, in `src/mutualinfo.jl`. The entropies of packages `infotheo` and `entropy` are written here from published formulas.
 
 - **R packages.** `infotheo` 1.2.0.1, `minet` 3.60.0 and `entropy` 1.3.2 are in `../R_library`, next to the repository, so that
   the R library of the user stays as it is. `generate_mutualinfo.R` looks there, or in `WGCNA_R_LIBRARY`.

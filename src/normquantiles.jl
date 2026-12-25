@@ -9,11 +9,17 @@ their average rank. Columns with missing values are stretched by linear interpol
 their missing entries stay `NaN`. O(p n log n) for `p` columns of `n` rows.
 """
 function normalize_quantiles(X::AbstractMatrix{<:Real})
-    nr, nc = size(X)
     out = Matrix{Float64}(X)
+    _quantile_normalize!([view(out, :, j) for j in axes(out, 2)])
+    out
+end
+
+# The same for a vector of equally long columns, in place.
+function _quantile_normalize!(columns)
+    nr, nc = length(columns[1]), length(columns)
     target = zeros(nr)
-    for j in 1:nc
-        s = sort!(_nn(view(out, :, j)))
+    for c in columns
+        s = sort!(_nn(c))
         m = length(s)
         if m == nr
             target .+= s
@@ -24,8 +30,7 @@ function normalize_quantiles(X::AbstractMatrix{<:Real})
         end
     end
     target ./= nc
-    for j in 1:nc
-        c = view(out, :, j)
+    for c in columns
         seen = findall(!isnan, c)
         isempty(seen) && continue
         m = length(seen)
@@ -33,13 +38,13 @@ function normalize_quantiles(X::AbstractMatrix{<:Real})
         for (k, i) in enumerate(seen)
             if m == nr
                 lo = floor(Int, rk[k])
-                out[i, j] = rk[k] - lo > 0.4 ? 0.5 * (target[lo] + target[lo + 1]) : target[lo]
+                c[i] = rk[k] - lo > 0.4 ? 0.5 * (target[lo] + target[lo + 1]) : target[lo]
             else
-                out[i, j] = _interp_at(target, 1 + (nr - 1) * (m == 1 ? 0.0 : (rk[k] - 1) / (m - 1)))
+                c[i] = _interp_at(target, 1 + (nr - 1) * (m == 1 ? 0.0 : (rk[k] - 1) / (m - 1)))
             end
         end
     end
-    out
+    columns
 end
 
 # Linear interpolation of `s` at the 1-based fractional index `h`, with C's rounding slack.

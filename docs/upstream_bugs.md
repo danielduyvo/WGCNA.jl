@@ -115,6 +115,45 @@ what was meant, and Julia does what the code was for.
 | 63 | `sampledBlockwiseModules` | errors with fewer than `nPowerCheckSamples` (2000) genes | uses all genes |
 | 64 | `sampledBlockwiseModules` | blocks are drawn with `set.seed(NULL)`, so runs with several blocks cannot be repeated | seeded |
 
+### Found in Phase 4 (2026-12-24)
+
+| # | Where | Problem | Julia |
+|---|---|---|---|
+| 65 | `consensusCalculation`, `hierarchicalConsensusCalculation` | `getCalibrationSamples=TRUE` errors | works |
+| 66 | `hierarchicalConsensusCalculation` | saving the results of nested trees without `analysisName` errors | trees are named by position |
+| 67 | `hierarchicalConsensusCalculation` | `useBlocks` is ignored: all blocks come back | intended |
+| 68 | `consensusCalculation` | `useBlocks` keeps the attributes and metadata of the first blocks | intended |
+| 69 | `consensusCalculation` | with `useMean=TRUE`, `originCount` counts missing entries as if they were 0 | missing entries are not counted |
+| 70 | `simpleConsensusCalculation` | `useMean=TRUE` always errors, and so do pruning, merging and eigengene dissimilarities for trees that use a mean | intended |
+| 71 | `hierarchicalConsensusTOM`, `individualTOMs`, `hierarchicalConsensusModules` | genes are split into blocks after `set.seed(NULL)`, so results with several automatic blocks differ from run to run whatever `randomSeed` says | seeded |
+| 72 | `consensusTOM` | `useIndivTOMSubset` errors | works |
+| 73 | `consensusDissTOMandTree` | errors with fewer than 201 genes, or one set | works |
+| 74 | `blockwiseConsensusModules`, `recutConsensusTrees` | reassignment compares lower instead of upper tails, so no gene ever moves unless `reassignThresholdPS` exceeds 1 | same, documented |
+| 75 | `blockwiseConsensusModules`, `recutConsensusTrees` | errors when exactly one gene of a module scores better elsewhere (`drop=FALSE` is missing), at any threshold | works |
+| 76 | `blockwiseConsensusModules` | errors if block labels are not 1 to n | works |
+| 77 | `blockwiseConsensusModules` | `getNetworkCalibrationSamples=TRUE` errors with two or more blocks | works |
+| 78 | `blockwiseConsensusModules` | `originCount` is that of the last block | all blocks |
+| 79 | `blockwiseConsensusModules` | `saveIndividualTOMs=TRUE` (the default) saves files and then deletes them | files are kept if asked for; default `false` |
+| 80 | `blockwiseConsensusModules` | `stabilityLabels` are not matched to blocks, so other genes' labels are used | intended |
+| 81 | `blockwiseConsensusModules` | `equalizeQuantilesForModuleMerging=TRUE` prevents all merging, because of 37 | intended |
+| 82 | `blockwiseConsensusModules`, `recutConsensusTrees` | modules are merged by Pearson correlation for `corType="bicor"` too | same, documented |
+| 83 | `recutConsensusTrees` | never returns when a block has no modules | continues |
+| 84 | `recutConsensusTrees` | labels go to the wrong genes when `goodGenes` leaves any out | intended |
+| 85 | `hierarchicalConsensusModules` | removed genes get the labels of other genes | 0 |
+| 86 | `orderMEsByHierarchicalConsensus`, `hierarchicalMergeCloseModules` | with a grey eigengene, the result keeps it among the others and loses a real module | grey last, none lost |
+| 87 | `pruneConsensusModules` | with color labels, the wrong modules are pruned and "0" is written into the result | intended |
+| 88 | `pruneConsensusModules`, `hierarchicalConsensusMEDissimilarity` | `grepl("signed", type)` is true for "unsigned" as well, so correlations are never made absolute | same, documented |
+| 89 | `branchEigengeneSimilarity` with `networkOptions` | similarity is absolute for every network type | same, documented |
+| 90 | `rankPvalue` | with `calculateQvalue=FALSE`, the names of the rank columns lack "Rank" | names always have it |
+| 91 | `consensusKME` | errors for one set with rank p-values; with one module, column names come out as `.b.2` | works |
+| 92 | `consensusKME`, `hierarchicalConsensusKME` | if the correlation function returns no `nObs`, missing values are counted instead of present ones | intended |
+| 93 | `hierarchicalConsensusKME` | errors with default options (`includeWeightTypeInColnames=TRUE`) and with two weight types | works |
+| 94 | `hierarchicalConsensusKME` | rank p-values use equal weights whatever `reportWeightType` says | requested weights |
+| 95 | `consensusRepresentatives` | errors unless `robust` is given in `statisticFncArguments` | `robust=false` |
+| 96 | `consensusRepresentatives` | `varSelected` holds column names, not a logical vector | logical, as documented |
+| 97 | `selectFewestConsensusMissing` | columns without a group are kept or not depending on how they lack one, and always kept if no data are missing | never kept |
+| 98 | `selectFewestConsensusMissing`, `consensusRepresentatives` | errors if `colID` names a column that is not in the data | ignored |
+
 15 to 17 belong to Bioconductor `impute`, not WGCNA. 16 affects real data: any input over
 `maxp` (1500) rows can come back with zeros in place of missing values.
 

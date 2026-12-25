@@ -40,7 +40,7 @@ acceptance; "same output, sooner" is.
 - **Julia-native.** Scoped RNG helpers, explicit complexity notes, Makie.jl for
   plots, and no reliance on R-4.4-only syntax such as `%||%`.
 
-## Current status (2026-12-24, Phases 0 to 3 complete)
+## Current status (2026-12-24, Phases 0 to 4 complete)
 
 WGCNA 1.74 exports **274 functions**. `test/api.tsv` lists each with its state, and
 `test/structure.jl` fails when a state stops matching the package, so these counts
@@ -48,11 +48,11 @@ come from a check. Update the manifest in the same change that ports a function.
 
 | State | Count | Meaning |
 |---|---|---|
-| ported | 171 | defined and exported; argument gaps are listed below |
-| throws | 3 | `hierarchicalBranchEigengeneDissim`, `orderMEsByHierarchicalConsensus`, `hierarchicalConsensusMEDissimilarity`; need Phase 4 |
-| todo | 100 | no Julia definition |
+| ported | 201 | defined and exported; argument gaps are listed below |
+| throws | 0 | defined but not implemented |
+| todo | 73 | no Julia definition |
 
-The suite has 14,029 checks in three groups (see "Verification commands").
+The suite has 15,491 checks in three groups (see "Verification commands").
 
 | Milestone | Scope | Status |
 |---|---|---|
@@ -62,12 +62,13 @@ The suite has 14,029 checks in three groups (see "Verification commands").
 | M3 | `dist`, `hclust`, `cutree` | done; `centroid`/`median` ties differ |
 | M4 | `cutreeDynamicTree`, `cutreeDynamic(method="hybrid")` | done |
 | M5 | labels, colors, eigengenes, multiData | partial |
-| M6 | eigengene comparison, branch ordering | partial; 3 functions throw |
+| M6 | eigengene comparison, branch ordering | done |
 | M7 | p-values, trait screening, prediction | done, gated against R |
 | M8 | hubs, connectivity, thresholds, export, `collapseRows` | done, gated against R |
 | Phase 1 | shared foundations: random draws, multi-set tools, data filtering, text helpers | done, gated against R |
 | Phase 2 | simulators, network variants, module merging, branch splits | done, gated against R |
 | Phase 3 | blockwise modules, projective k-means, blockwise data | done, gated against R |
+| Phase 4 | consensus overlaps, consensus and hierarchical modules, kME, representatives | done, gated against R |
 
 ### What Phase 0 repaired
 
@@ -104,6 +105,9 @@ Phase 3 found two more:
   is below the cut, some genes stayed unassigned that R assigns.
 - `alignedFirstPC` gave `NaN` for data with missing values instead of R's weighted mean.
 
+Phase 4 found one: `corAndPvalue` crashed if some pair had fewer than two complete samples. It
+now gives `NaN`, as R does.
+
 Correction to the previous revision: it faulted `selectBranch` and `swapTwoBranches` for
 failing on unlabelled trees. R refuses those too. The real defect was on labelled trees.
 
@@ -116,7 +120,6 @@ failing on unlabelled trees. R refuses those too. The real defect was on labelle
 - `votingLinearPredictor`: survival responses throw.
 - `nearestCentroidPredictor`: no `returnFactor`, which always errors in R.
 - `empiricalBayesLM`: no `initialFitFunction`; covariates must be numeric.
-- `sample` for n > 1e7 uses a different algorithm in R; `r_sample` throws there.
 - `moduleMergeUsingKME` never merges when `threshNumber` is given, as in R; it warns.
 - Strings sort by code point, not by R's locale, which can reorder modules or groups
   whose names mix case.
@@ -418,20 +421,28 @@ still report one pass/fail per file. Traps met on the way, worth remembering:
 - **Precompilation.** `src/WGCNA.jl` runs a small `blockwiseModules` when the package is
   compiled, which cuts the first call in a session from 13.4 s to 0.33 s.
 
-### Phase 4 — consensus
+### Phase 4 — consensus (done 2026-12-24)
 
-- `newConsensusTree`, `consensusTreeInputs`, `newConsensusOptions`,
-  `newCorrelationOptions`, `newNetworkOptions`, `newBlockInformation`.
-- `consensusCalculation`, `hierarchicalConsensusCalculation`,
-  `simpleConsensusCalculation`, `simpleHierarchicalConsensusCalculation`,
-  `individualTOMs`, `hierarchicalConsensusTOM`, `consensusTOM`,
-  `consensusDissTOMandTree`.
-- `blockwiseConsensusModules`, `recutConsensusTrees`, `hierarchicalMergeCloseModules`,
-  `hierarchicalConsensusModules`, `pruneConsensusModules`,
-  `pruneAndMergeConsensusModules`, `sampledHierarchicalConsensusModules`.
-- `consensusKME`, `hierarchicalConsensusKME`, `selectFewestConsensusMissing`,
-  `consensusRepresentatives`.
-- Then the three functions that throw today.
+30 functions, in `src/consensus.jl` (options, calculations, overlaps),
+`src/consensusmodules.jl` (module detection) and `src/consensuskme.jl` (kME, representatives).
+`rankPvalue` and `qvalue.restricted` were brought forward from Phase 6 because `consensusKME`
+needs them. What later phases need:
+
+- **`_combine_block`** calibrates and combines one block of any number of sets. Every consensus
+  goes through it or, without calibration, through `_combine`. Inputs in files are memory
+  mapped, so R's chunks on disk have no counterpart.
+- **`_detect_modules`** now takes one matrix per set. `_single_set` and `_several_sets` supply
+  what differs: kME, reassignment and merging. `_merge_close` likewise takes callbacks.
+- **`_split_into_blocks`** checks several sets and splits their genes; new functions that work
+  by block should call it.
+- **Random streams.** Pass an `RRNG` on to continue a stream as R's nested calls do. Clustering
+  works on a copy, because R restores its stream afterwards.
+- **Wide tables** (kME) come back as `(ID, names, data)` with R's column names, not as a data
+  frame.
+- **Corpus.** `consensusdata.R` and `consensusdata.jl` hold the three data sets the
+  `consensus*` families share. Calibration samples only matter for blocks over 200 genes, and
+  reassignment only for thresholds above 1. R's hierarchical functions do not split genes into
+  blocks repeatably, so the generator gives them blocks.
 
 ### Phase 5 — preservation and comparison
 
@@ -445,7 +456,7 @@ Permutations dominate the cost, O(nPerm * p^2 * n). Write the estimate first.
 ### Phase 6 — screening and numeric tail
 
 - `standardScreeningNumericTrait`, `standardScreeningCensoredTime`,
-  `metaZfunction`, `metaAnalysis`, `rankPvalue`, `qvalue.restricted`,
+  `metaZfunction`, `metaAnalysis`,
   `corPredictionSuccess`, `relativeCorPredictionSuccess`, `networkScreening`,
   `networkScreeningGS`, `automaticNetworkScreening`,
   `automaticNetworkScreeningGS`, `coxRegressionResiduals`.

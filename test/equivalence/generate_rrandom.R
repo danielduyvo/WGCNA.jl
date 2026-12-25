@@ -13,4 +13,6 @@ for (s in c(0, 1, 12345, 362436069, 2147483647, -5)) {
   put(k, "unit", sample.int(1, 1))
   put(k, "after", runif(3))
 }
+# Above 1e7 R draws by hashing.
+for (n in c(10000001, 3e7)) { set.seed(5); put("big", paste0("a", n), sample(n, 3000)); put("big", paste0("b", n), runif(2)) }
 finish("rrandom")

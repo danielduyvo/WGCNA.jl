@@ -16,6 +16,8 @@ mutable struct RRNG
     pos::Int
 end
 
+Base.copy(r::RRNG) = RRNG(copy(r.mt), r.pos)
+
 function RRNG(seed::Integer)
     s = seed % UInt32
     for _ in 1:50
@@ -79,8 +81,18 @@ function r_sample(r::RRNG, n::Integer, size::Integer=n; replace::Bool=false)
         return [_r_unif_index(r, Int(n)) + 1 for _ in 1:size]
     end
     size > n && throw(ArgumentError("cannot take a sample larger than the population."))
-    n > 10_000_000 && size <= n / 2 &&
-        throw(ArgumentError("R's hashed sampling path (n > 1e7) is not ported."))
+    if n > 10_000_000 && size <= n / 2      # R redraws duplicates rather than list all of 1:n
+        seen, picked = Set{Int}(), Vector{Int}(undef, size)
+        for i in 1:size
+            x = _r_unif_index(r, Int(n)) + 1
+            while x in seen
+                x = _r_unif_index(r, Int(n)) + 1
+            end
+            push!(seen, x)
+            picked[i] = x
+        end
+        return picked
+    end
     x = collect(1:Int(n))
     out = Vector{Int}(undef, size)
     m = Int(n)

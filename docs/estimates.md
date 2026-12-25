@@ -489,6 +489,24 @@ the library (matrix products and SVDs dominate).
 Peak memory for one block of 5000 genes was predicted as two m by m matrices (0.4 GB) and
 measured at 0.57 GB, nearly three: the prediction left out the clustering's condensed copy.
 
+### Phase 4 (2026-12-24, Apple M1, four threads)
+
+Three sets of 50 to 70 samples, 4000 genes in 20 simulated modules, one block; one run in R,
+the second call in Julia. Labels agree. R uses its reference BLAS, as above.
+
+| Operation | Cost for k sets | R (s) | Julia (s) |
+|---|---|---|---|
+| `consensusTOM`, single quantile | O(k (m^3 + m^2 n)) | 49.0 | 2.55 |
+| `consensusTOM`, full quantile | adds O(k m^2 log m) | 56.8 | 8.59 |
+| `blockwiseConsensusModules` | overlaps dominate | 60.0 | 2.87 |
+| `hierarchicalConsensusModules` | overlaps dominate | 53.1 | 3.00 |
+| `consensusKME` | O(k p n modules) | 0.79 | 0.32 |
+| `consensusRepresentatives`, groups of 4 | O(k p n) | 0.26 | 0.01 |
+
+Peak memory: 1.35 GB for `blockwiseConsensusModules`, against 1.84 GB in R. The sets' triangles
+take 4 k m^2 bytes, 0.19 GB here, and `useDiskCache` moves them to disk. Full quantile
+normalization sorts every set and is the one step worth more work: 6 s of the 8.6 s.
+
 ### Mutation testing
 
 26 mutations to the discrete and tie rules of the Phase 0 functions (tie order, strict
@@ -512,6 +530,12 @@ Phase 3: 60 mutations. 33 were caught at first, which showed that fixed examples
 the trimming, reassignment and move-refusal rules. A random search for settings that expose
 each survivor led to the randomized grids, and 55 are now caught. Of the other five, three have
 no reachable effect and two differ only when floating-point values tie.
+
+Phase 4: 55 mutations. 44 were caught at first. Eight exposed gaps (weights with a subset of
+sets, the random stream across blocks and after clustering, weights in the check for missing
+data, ties for the highest rank and between representatives, small modules that lose no gene);
+cases were added and all eight are now caught. One showed that a constant had no effect, since
+removed. The other two have no reachable effect.
 
 ## Scaling notes for later milestones (estimates, not yet measured)
 

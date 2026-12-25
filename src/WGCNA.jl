@@ -74,7 +74,19 @@ export blockwiseModules, recutBlockwiseTrees, blockwiseIndividualTOMs, sampledBl
 export BlockwiseData, newBlockwiseData, mergeBlockwiseData, addBlockToBlockwiseData, readBlockFile,
        BD_actualFileNames, BD_nBlocks, BD_blockLengths, BD_getMetaData, BD_getData, BD_checkAndDeleteFiles
 
+export newConsensusOptions, newConsensusTree, consensusTreeInputs, newCorrelationOptions, newNetworkOptions,
+       newBlockInformation, ConsensusOptions, ConsensusTree, CorrelationOptions, NetworkOptions
+export consensusCalculation, hierarchicalConsensusCalculation, simpleConsensusCalculation,
+       simpleHierarchicalConsensusCalculation, individualTOMs, hierarchicalConsensusTOM, consensusTOM, consensusDissTOMandTree
+export blockwiseConsensusModules, recutConsensusTrees, hierarchicalConsensusModules, sampledHierarchicalConsensusModules,
+       pruneConsensusModules, pruneAndMergeConsensusModules, hierarchicalMergeCloseModules,
+       hierarchicalConsensusMEDissimilarity, orderMEsByHierarchicalConsensus, hierarchicalBranchEigengeneDissim
+export consensusKME, hierarchicalConsensusKME, rankPvalue, qvalue_restricted, consensusRepresentatives,
+       selectFewestConsensusMissing
+
 import LinearAlgebra
+import Mmap
+import Serialization
 import LinearAlgebra: mul!, BlasInt, svd, norm, lu, inv, opnorm, qr, issuccess,
                       SingularException, cholesky, Symmetric, dot
 import Statistics: mean, cov, median, var
@@ -132,6 +144,9 @@ include("simulate.jl")
 include("blockdata.jl")
 include("projectivekmeans.jl")
 include("blockwise.jl")
+include("consensus.jl")
+include("consensusmodules.jl")
+include("consensuskme.jl")
 
 # Compile the main workflow with the package, so that its first call in a session is quicker.
 let X = [sin(i * j) + sin(i * (j % 5)) for i in 1:16, j in 1:60]

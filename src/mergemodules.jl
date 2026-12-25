@@ -133,10 +133,16 @@ function mergeCloseModules(exprData, colors::AbstractVector; MEs=nothing, useSet
     end
     verbose > 0 && println("  "^indent, "mergeCloseModules: Merging modules whose distance is less than ", cutHeight)
     try
-        r = _merge_close(X, collect(colors), given, use, unassdColor, cutHeight, iterate, relabel, colorSeq, getNewMEs,
-                         getNewUnassdME, impute, verbose, indent;
-                         diss=(corFnc=corFnc, corOptions=corOptions, useAbs=useAbs, equalizeQuantiles=equalizeQuantiles,
-                               quantileSummary=quantileSummary, consensusQuantile=consensusQuantile))
+        caches = [Dict{Vector{Int},NamedTuple}() for _ in 1:length(X)]
+        greyName = moduleColor_getMEprefix() * _r_string(unassdColor)
+        eigengenes(cols, excludeGrey, final) = consensusOrderMEs(
+            multiSetMEs(X; universalColors=cols, useSets=use, impute=impute, excludeGrey=excludeGrey, grey=unassdColor,
+                        verbose=verbose - 1, indent=indent + 1, _caches=caches);
+            useAbs=useAbs, useSets=use, greyLast=final, greyName=greyName)
+        dissimilarity(m) = _consensusMEDissimilarity(m; useSets=use, greyName, corFnc, corOptions, useAbs, equalizeQuantiles,
+                                                     quantileSummary, consensusQuantile)
+        r = _merge_close(collect(colors), given, use[1], unassdColor, eigengenes, dissimilarity; cutHeight, iterate, relabel,
+                         colorSeq, getNewMEs, getNewUnassdME, verbose, indent)
         pick(m) = m === nothing || !single ? m : m[1]
         return (colors=r.colors, dendro=r.dendro, oldDendro=r.oldDendro, cutHeight=cutHeight, oldMEs=pick(r.oldMEs),
                 newMEs=pick(r.newMEs), allOK=true)
@@ -148,19 +154,16 @@ function mergeCloseModules(exprData, colors::AbstractVector; MEs=nothing, useSet
     end
 end
 
-function _merge_close(X, colors, MEs, use, grey, cutHeight, iterate, relabel, colorSeq, getNewMEs, getNewUnassdME,
-                      impute, verbose, indent; diss)
+# The merging itself. `eigengenes(colors, excludeGrey, final)` calculates one ModuleEigengenes
+# per set, of which `ref` gives the order, and `dissimilarity(MEs)` compares all but grey ones.
+function _merge_close(colors, MEs, ref, grey, eigengenes, dissimilarity; cutHeight, iterate, relabel, colorSeq, getNewMEs,
+                      getNewUnassdME, verbose, indent)
     original = copy(colors)
     prefix = moduleColor_getMEprefix()
     greyName = prefix * _r_string(grey)
-    caches = [Dict{Vector{Int},NamedTuple}() for _ in 1:length(X)]
-    eigengenes(cols, excludeGrey, greyLast) = consensusOrderMEs(
-        multiSetMEs(X; universalColors=cols, useSets=use, impute=impute, excludeGrey=excludeGrey, grey=grey,
-                    verbose=verbose - 1, indent=indent + 1, _caches=caches);
-        useAbs=diss.useAbs, useSets=use, greyLast=greyLast, greyName=greyName)
     function tree(m)
-        D = _consensusMEDissimilarity(m; useSets=use, greyName=greyName, diss...)
-        names = [prefix * l for l in m[use[1]].levels if prefix * l != greyName]
+        D = dissimilarity(m)
+        names = [prefix * l for l in m[ref].levels if prefix * l != greyName]
         length(D) > 1 ? (hclust(D; method="average", labels=names), names) : (nothing, names)
     end
 
@@ -169,7 +172,7 @@ function _merge_close(X, colors, MEs, use, grey, cutHeight, iterate, relabel, co
     nOld = nNew = 1
     first_ = true
     while true
-        if MEs === nothing || length(_label_levels(colors)) != length(MEs[use[1]].levels)
+        if MEs === nothing || length(_label_levels(colors)) != length(MEs[ref].levels)
             MEs = eigengenes(colors, true, false)
         end
         first_ && (oldMEs = MEs)

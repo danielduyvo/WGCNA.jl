@@ -66,7 +66,7 @@ function corAndPvalue(x, y=nothing; use::AbstractString="pairwise.complete.obs",
         elseif c == -1.0
             Z[i] = -Inf
         else
-            Z[i] = 0.5 * log((1 + c) / (1 - c)) * sqrt(n - 2)
+            Z[i] = 0.5 * log((1 + c) / (1 - c)) * sqrt(max(n - 2, 0))      # without data c is NaN
         end
         denom = sqrt(1 - c*c)
         if ia == "two.sided"
@@ -116,7 +116,7 @@ function bicorAndPvalue(x, y=nothing; use::AbstractString="pairwise.complete.obs
         elseif c == -1.0
             Z[i] = -Inf
         else
-            Z[i] = 0.5 * log((1 + c) / (1 - c)) * sqrt(n - 2)
+            Z[i] = 0.5 * log((1 + c) / (1 - c)) * sqrt(max(n - 2, 0))      # without data c is NaN
         end
         denom = sqrt(1 - c*c)
         if ia == "two.sided"

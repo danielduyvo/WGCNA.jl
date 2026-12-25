@@ -133,6 +133,10 @@ function branchEigengeneSimilarity(expr::AbstractMatrix{<:Real}, branch1, branch
                                    corOptions::Union{AbstractDict,NamedTuple}=Dict("use"=>"pairwise.complete.obs"),
                                    networkType::AbstractString="unsigned",
                                    returnDissim::Bool=true)
+    if networkOptions isa NetworkOptions
+        c = abs(_network_cor(networkOptions, _colmat(alignedFirstPC(expr[:, branch1])), _colmat(alignedFirstPC(expr[:, branch2])))[1])
+        return returnDissim ? 1 - c : c     # absolute for every network type; see _network_cor
+    end
     X = Matrix{Float64}(expr)
     b1 = Int.(branch1); b2 = Int.(branch2)
     if networkOptions !== nothing
@@ -164,19 +168,6 @@ function branchEigengeneSimilarity(expr::AbstractMatrix{<:Real}, branch1, branch
     else
         return cor0
     end
-end
-
-# Multi-set hierarchical variant deferred (needs simpleHierarchicalConsensusCalculation / M10).
-function hierarchicalBranchEigengeneDissim(args...)
-    throw(ArgumentError("hierarchicalBranchEigengeneDissim requires M10 consensus infrastructure; not yet implemented."))
-end
-
-function orderMEsByHierarchicalConsensus(args...)
-    throw(ArgumentError("orderMEsByHierarchicalConsensus requires M10 consensus infrastructure; not yet implemented."))
-end
-
-function hierarchicalConsensusMEDissimilarity(args...)
-    throw(ArgumentError("hierarchicalConsensusMEDissimilarity requires M10 consensus infrastructure; not yet implemented."))
 end
 
 """
